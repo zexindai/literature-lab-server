@@ -1,0 +1,17 @@
+.venv/
+data/
+config.json
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.env
+.env.*
+!.env.example
+*.htpasswd
+deploy/auth/
+deploy/literature-lab.conf
+deploy/*.local.conf
+*.key
+*.crt
+*.pem

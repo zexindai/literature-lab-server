@@ -1,0 +1,21 @@
+{
+  "data_dir": "data",
+  "host": "127.0.0.1",
+  "port": 8765,
+  "llm_provider": "subscription",
+  "oauth_socket": "/run/chatgpt-oauth/app.sock",
+  "oauth_max_body_bytes": 786432,
+  "oauth_max_text_chars": 200000,
+  "model": "",
+  "ollama_url": "http://127.0.0.1:11434",
+  "ollama_model": "gemma4:26b",
+  "embed_model": "",
+  "auto_pull_embed_model": false,
+  "num_ctx": 32768,
+  "think": false,
+  "max_paper_chars": 60000,
+  "max_concepts_per_paper": 6,
+  "auto_ingest": false,
+  "crossref_enabled": true,
+  "allow_llm_metadata_extract": false
+}

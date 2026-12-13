@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Literature Lab</title>
+  <link rel="stylesheet" href="/static/style.css?v=11">
+</head>
+<body>
+<aside id="sidebar">
+  <div class="brand">
+    <div class="logo">LL</div>
+    <div><div class="brand-name">Literature Lab</div><div class="brand-sub">literature per project</div></div>
+  </div>
+  <button id="new-project" class="btn primary block">+ New project</button>
+  <nav id="project-list"></nav>
+  <div id="status-box">
+    <div><span id="ollama-dot" class="dot"></span><span id="ollama-text">Checking status…</span></div>
+    <div id="search-text" class="muted small"></div>
+    <div id="queue-text" class="muted small"></div>
+    <button type="button" class="btn small-btn side-sub-btn" id="sub-open-btn">Subscription &amp; model…</button>
+  </div>
+  <a id="disclaimer-link" class="side-link" onclick="openDisclaimer()">Disclaimer · provided as is, no warranty</a>
+</aside>
+
+<main id="main">
+  <section id="empty-state" class="empty">
+    <h1>Welcome</h1>
+    <p>Create a project for each research project or paper you are writing. Then drop the PDFs you read into it.
+      PDF parsing and page-level keyword search run locally. Crossref metadata lookup is optional.</p>
+    <button class="btn primary" onclick="openProjectDialog()">Create your first project</button>
+  </section>
+
+  <section id="project-view" hidden>
+    <header class="project-head">
+      <div>
+        <h1 id="project-name"></h1>
+        <p id="project-desc" class="muted"></p>
+      </div>
+      <div class="head-actions">
+        <button class="btn" onclick="openProjectDialog(currentProject)">Edit</button>
+        <button class="btn" onclick="openSchema()">Wiki rules</button>
+        <div class="menu">
+          <button class="btn">Export ▾</button>
+          <div class="menu-items">
+            <a id="exp-bib">BibTeX (.bib)</a><a id="exp-apa">APA reference list</a><a id="exp-csv">Spreadsheet (.csv)</a>
+          </div>
+        </div>
+      </div>
+    </header>
+    <div class="tabs">
+      <button class="tab active" data-tab="papers">Papers <span id="paper-count" class="pill"></span></button>
+      <button class="tab" data-tab="wiki">Wiki</button>
+      <button class="tab" data-tab="ask">Ask</button>
+      <button class="tab" data-tab="desk">Writing desk</button>
+      <button class="tab" data-tab="lint">Health check</button>
+    </div>
+
+    <!-- PAPERS -->
+    <div class="tab-body" id="tab-papers">
+      <div class="toolbar">
+        <input id="search" type="search" placeholder="Search title, author, journal, tag, notes…">
+        <select id="status-filter">
+          <option value="">All statuses</option><option>to read</option><option>reading</option>
+          <option>read</option><option>key paper</option><option>not relevant</option>
+        </select>
+        <span class="grow"></span>
+        <button class="btn" id="ingest-pending" title="Build wiki pages for papers that are not in the wiki yet">Build wiki for pending</button>
+        <label class="btn primary">Add PDFs<input id="file-input" type="file" accept="application/pdf" multiple hidden></label>
+      </div>
+      <div id="dropzone" class="dropzone">
+        <div class="drop-icon">⇩</div>
+        <div><b>Drag and drop PDFs here</b> (or anywhere on this page)</div>
+        <div class="muted small">PDFs are parsed and indexed locally. Metadata uses PDF properties and optional Crossref lookup.</div>
+      </div>
+      <div id="semantic-tools" class="small" hidden>
+        <label><input id="embed-uploads" type="checkbox"> Index new PDFs with Gemini</label>
+        <span id="vector-coverage" class="muted"></span>
+        <button id="embed-project" class="btn small-btn" type="button">Index missing passages</button>
+        <span class="muted">Indexing sends titles and extracted passages to Google via the bridge. Hybrid search sends your query. Search pages stays local.</span>
+      </div>
+      <form id="passage-search-form" class="passage-search-bar">
+        <input id="passage-search-input" type="search" placeholder="Search PDF passages in this project…">
+        <button class="btn" type="submit">Search pages</button>
+        <button class="btn" type="button" id="search-hybrid" hidden>Hybrid search</button>
+        <button class="btn" type="button" id="search-assisted" hidden>Search with ChatGPT</button>
+        <button class="btn" type="button" id="passage-search-clear" hidden>Clear</button>
+      </form>
+      <p class="muted small" id="search-notice" hidden>ChatGPT expands your query and ranks up to 16 passages. This sends the query and matching excerpts to OpenAI in up to two subscription requests. <span id="assisted-hybrid" hidden>With a semantic index, this also sends your query to Google.</span></p>
+      <div id="passage-search-results" aria-live="polite" class="passage-results" hidden></div>
+      <table id="paper-table">
+        <thead><tr>
+          <th data-sort="title">Paper</th><th data-sort="year">Year</th><th data-sort="journal">Journal</th>
+          <th data-sort="status">Status</th><th data-sort="wiki_status">Wiki</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <!-- WIKI -->
+    <div class="tab-body" id="tab-wiki" hidden>
+      <div class="wiki-layout">
+        <div class="wiki-nav">
+          <div class="wiki-nav-actions"><button class="btn small-btn" id="wiki-new">+ New page</button>
+            <button class="btn small-btn" id="wiki-settings-btn">Wiki structure &amp; settings</button></div>
+          <input id="wiki-search" type="search" placeholder="Filter pages…">
+          <div id="wiki-tree"></div>
+          <div class="muted small wiki-folder" id="wiki-folder"></div>
+        </div>
+        <div>
+          <div class="page-toolbar" id="page-toolbar">
+            <button class="btn" id="pg-edit">Edit</button>
+            <button class="btn" id="pg-revise">Revise with AI</button>
+            <button class="btn" id="pg-lock">Lock</button>
+            <button class="btn" id="pg-history">History</button>
+            <div class="menu"><button class="btn">More ▾</button>
+              <div class="menu-items"><a id="pg-rename">Rename</a><a id="pg-merge">Merge into another page</a><a id="pg-delete">Delete page</a></div></div>
+          </div>
+          <article id="wiki-page" class="prose"></article>
+          <div id="wiki-editor" hidden>
+            <textarea id="wiki-edit-text" spellcheck="true"></textarea>
+            <div class="toolbar"><button class="btn primary" id="pg-save">Save</button><button class="btn" id="pg-cancel">Cancel</button>
+              <label class="small muted"><input type="checkbox" id="pg-lock-on-save" checked> Lock the page so AI keeps my version</label></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SCOPE (shared by Ask and Writing desk) -->
+    <div id="scope-bar" class="scope-bar" hidden>
+      <span class="scope-label">Working with</span>
+      <span id="scope-chips" class="scope-chips"></span>
+      <span class="grow"></span>
+      <span id="src-count" class="muted small"></span>
+      <button class="btn small-btn" id="scope-choose">Choose papers…</button>
+    </div>
+
+    <!-- ASK -->
+    <div class="tab-body" id="tab-ask" hidden>
+      <section class="ask-col">
+        <div class="ask-head">
+          <label class="ask-from">Answer from
+            <span class="seg" id="mode-seg">
+              <button data-mode="papers" class="on" title="Answer from passages in the PDFs">PDFs</button>
+              <button data-mode="wiki" title="Answer from the wiki pages">Wiki</button>
+              <button data-mode="both" title="Use both">PDFs + wiki</button>
+            </span></label>
+          <span id="chat-scope" class="muted small"></span><span class="grow"></span>
+          <button class="btn small-btn" id="chat-clear">Clear thread</button>
+        </div>
+        <div id="chat-log"></div>
+        <div id="suggest" class="suggest"></div>
+        <div id="ask-options" class="muted small">
+          <label id="semantic-option" hidden><input type="checkbox" id="ask-semantic" checked> Hybrid search (sends question to Google)</label>
+          <label id="expand-option" hidden><input type="checkbox" id="ask-assisted"> Expand PDF search with ChatGPT (+1 request)</label>
+          <label><input type="checkbox" id="ask-notes"> Include notes marked as sources</label>
+        </div>
+        <p id="ask-notice" class="small muted"></p>
+        <form id="ask-form">
+          <textarea id="ask-input" rows="2" placeholder="Ask a question about your papers, e.g. 'How do these papers measure their main outcome?'"></textarea>
+          <button class="btn primary" id="ask-btn">Ask</button>
+        </form>
+      </section>
+      <div id="cite-pop" class="cite-pop" hidden></div>
+    </div>
+
+    <!-- WRITING DESK -->
+    <div class="tab-body" id="tab-desk" hidden>
+      <div class="desk-layout">
+        <section>
+          <h3 class="desk-h">Write from the chosen papers</h3>
+          <div id="desk-cards" class="desk-cards">
+            <button class="out-btn pod-btn" id="podcast-new"><b>Podcast episode</b><span>A conversation between two hosts about the chosen papers; you set focus and length</span></button>
+            <div id="output-buttons" class="desk-cards-inner"></div>
+          </div>
+        </section>
+        <aside class="desk-side">
+          <h3 class="desk-h">Podcast episodes</h3>
+          <div id="podcast-list"></div>
+          <h3 class="desk-h">Drafts and notes <button class="btn small-btn" id="note-new">+ New note</button></h3>
+          <div id="note-list"></div>
+        </aside>
+      </div>
+    </div>
+
+    <!-- LINT -->
+    <div class="tab-body" id="tab-lint" hidden>
+      <div class="toolbar">
+        <button class="btn primary" id="lint-btn">Run health check</button>
+        <button class="btn" id="lint-quick">Quick check (no model)</button>
+        <button class="btn" id="overview-btn">Rewrite overview</button>
+      </div>
+      <p class="muted small">Finds contradictions between pages, weak claims, missing concepts and links, orphan pages and papers not yet in the wiki. Every finding comes with buttons to fix it.</p>
+      <article id="lint-report" class="prose"></article>
+    </div>
+  </section>
+
+  <div id="drop-overlay" hidden><div>Drop PDFs to add them to <b id="drop-project"></b></div></div>
+</main>
+
+<!-- paper drawer -->
+<aside id="drawer" hidden>
+  <div class="drawer-head">
+    <h2>Paper details</h2>
+    <button class="icon" onclick="closeDrawer()">✕</button>
+  </div>
+  <div id="drawer-body"></div>
+</aside>
+
+<!-- dialogs -->
+<dialog id="project-dialog">
+  <form method="dialog" id="project-form">
+    <h2 id="project-dialog-title">New project</h2>
+    <label>Name<input id="pf-name" required placeholder="e.g. Remote work and team creativity"></label>
+    <label>Research focus (helps the model write the wiki)
+      <textarea id="pf-desc" rows="4" placeholder="e.g. How remote work affects creativity in teams; focus on communication and trust."></textarea></label>
+    <div class="dialog-actions">
+      <button type="button" class="btn danger" id="pf-delete" hidden>Delete project</button>
+      <span class="grow"></span>
+      <button value="cancel" class="btn" formnovalidate>Cancel</button>
+      <button value="ok" class="btn primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="schema-dialog">
+  <form method="dialog">
+    <h2>Wiki rules (AGENTS.md)</h2>
+    <p class="muted small">The model reads these rules before every ingest, question and health check. Adapt them to your field and writing preferences.</p>
+    <textarea id="schema-text" rows="22"></textarea>
+    <div class="dialog-actions"><span class="grow"></span>
+      <button value="cancel" class="btn">Cancel</button><button value="ok" class="btn primary">Save rules</button></div>
+  </form>
+</dialog>
+
+<dialog id="revise-dialog">
+  <form method="dialog">
+    <h2>Revise with AI</h2>
+    <label>What should change?<textarea id="rv-instruction" rows="3" placeholder="e.g. Make it shorter, add a section on how the construct is measured, and stress the tension between the two most-cited studies."></textarea></label>
+    <div class="toolbar"><button type="button" class="btn primary" id="rv-go">Propose changes</button><span id="rv-status" class="muted small"></span></div>
+    <div id="rv-result" hidden>
+      <div class="seg" id="rv-seg"><button type="button" data-v="diff" class="on">Changes</button><button type="button" data-v="preview">Preview</button></div>
+      <div id="rv-diff" class="diffbox"></div>
+      <div id="rv-preview" class="prose" hidden></div>
+    </div>
+    <div class="dialog-actions"><span class="grow"></span><button value="cancel" class="btn">Discard</button>
+      <button type="button" class="btn primary" id="rv-accept" disabled>Accept changes</button></div>
+  </form>
+</dialog>
+
+<dialog id="history-dialog">
+  <form method="dialog">
+    <h2>Version history</h2>
+    <div class="hist-layout"><div id="hist-list"></div><div id="hist-view" class="prose"></div></div>
+    <div class="dialog-actions"><span class="grow"></span><button value="cancel" class="btn">Close</button>
+      <button type="button" class="btn primary" id="hist-restore" disabled>Restore this version</button></div>
+  </form>
+</dialog>
+
+<dialog id="settings-dialog">
+  <form method="dialog">
+    <h2>Wiki structure &amp; settings</h2>
+    <p class="muted small">These shape how AI writes this project's wiki. They apply to papers added from now on; use "Rebuild all pages" to apply them to existing papers.</p>
+    <div class="row3">
+      <label>Language<input id="ws-language" placeholder="English"></label>
+      <label>Level of detail<select id="ws-detail"><option value="concise">Concise</option><option value="standard">Standard</option><option value="detailed">Detailed</option></select></label>
+    </div>
+    <div class="panel-title">Structure of the wiki: page types</div>
+    <p class="muted small">Besides one page per paper, the wiki keeps a page for each item of these types. For every new paper, AI picks the items it speaks to and writes or updates their pages. Add types such as methodologies or core findings, rename them, or switch them off.</p>
+    <div id="ws-types"></div>
+    <div class="ws-add-type">
+      <select id="ws-type-template"></select>
+      <button type="button" class="btn small-btn" id="ws-type-add">+ Add page type</button>
+    </div>
+    <div class="panel-title">Sections of each paper page</div>
+    <div id="ws-sections"></div>
+    <button type="button" class="btn small-btn" id="ws-add">+ Add section</button>
+    <label>Sections of the overview (one per line)<textarea id="ws-overview" rows="3"></textarea></label>
+    <label>Extra instructions for AI<textarea id="ws-extra" rows="3" placeholder="e.g. Always relate pages to my research question. Use British spelling."></textarea></label>
+    <div class="dialog-actions">
+      <button type="button" class="btn" id="ws-rebuild" title="Re-ingest every paper with the new settings (takes a while)">Rebuild all pages</button>
+      <span class="grow"></span><button value="cancel" class="btn">Cancel</button><button value="ok" class="btn primary">Save settings</button></div>
+  </form>
+</dialog>
+
+<dialog id="scope-dialog">
+  <form method="dialog">
+    <h2>Choose papers</h2>
+    <p class="muted small">Questions, drafts and podcast episodes use the papers you tick here. Notes set to "include in answers" are used too.</p>
+    <div class="src-actions"><a id="src-all">All</a> · <a id="src-none">None</a></div>
+    <div id="src-list" class="src-grid"></div>
+    <div class="dialog-actions"><span class="grow"></span><button value="ok" class="btn primary">Done</button></div>
+  </form>
+</dialog>
+
+<dialog id="podcast-dialog">
+  <form method="dialog">
+    <h2>New podcast episode</h2>
+    <p class="muted small" id="pc-papers"></p>
+    <label>What should the episode focus on? (optional)<textarea id="pc-focus" rows="3" placeholder="e.g. Compare the methods the papers use, and where their findings disagree"></textarea></label>
+    <div class="row3">
+      <label>Length<select id="pc-minutes"><option value="5">About 5 minutes</option><option value="10" selected>About 10 minutes</option><option value="15">About 15 minutes</option><option value="20">About 20 minutes</option><option value="30">About 30 minutes</option></select></label>
+      <label>Style<select id="pc-style"><option value="accessible">Accessible: for newcomers</option><option value="expert">Expert: two researchers</option><option value="teaching">Teaching: professor and student</option></select></label>
+      <label>Voices<select id="pc-accent"><option value="american">American English</option><option value="british">British English</option></select></label>
+    </div>
+    <div class="row3">
+      <label>Female host<input id="pc-hostf" value="Sarah"></label>
+      <label>Male host<input id="pc-hostm" value="Tom"></label>
+      <span></span>
+    </div>
+    <label class="small muted"><input type="checkbox" id="pc-review"> Let me read and edit the script before it is recorded</label>
+    <p class="muted small">AI writes the conversation, then a voice model on your computer reads it. The first time, the app downloads the voices once (about 120 MB). A 10-minute episode usually takes several minutes to make; you can keep working meanwhile.</p>
+    <div class="dialog-actions"><span class="grow"></span><button value="cancel" class="btn">Cancel</button><button value="ok" class="btn primary">Create episode</button></div>
+  </form>
+</dialog>
+
+<dialog id="player-dialog">
+  <form method="dialog">
+    <input id="pl-title" class="nt-title">
+    <div id="pl-status" class="muted small"></div>
+    <audio id="pl-audio" controls preload="metadata"></audio>
+    <div class="seg" id="pl-seg"><button type="button" data-v="read" class="on">Script</button><button type="button" data-v="edit">Edit script</button></div>
+    <div id="pl-script" class="pl-script"></div>
+    <textarea id="pl-edit" rows="18" hidden placeholder="One line per turn, starting with the host's name and a colon"></textarea>
+    <div class="dialog-actions">
+      <button type="button" class="btn danger" id="pl-delete">Delete</button>
+      <a class="btn" id="pl-download" download>Download audio</a>
+      <a class="btn" id="pl-transcript">Transcript</a>
+      <span class="grow"></span>
+      <button type="button" class="btn" id="pl-save">Save script</button>
+      <button type="button" class="btn primary" id="pl-record">Record audio</button>
+      <button value="cancel" class="btn">Close</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="note-dialog">
+  <form method="dialog">
+    <input id="nt-title" class="nt-title">
+    <div class="seg" id="nt-seg"><button type="button" data-v="view" class="on">Read</button><button type="button" data-v="edit">Edit</button></div>
+    <div id="nt-view" class="prose"></div>
+    <textarea id="nt-body" rows="18" hidden></textarea>
+    <label class="small muted"><input type="checkbox" id="nt-source"> Make this note available as a source in Ask</label>
+    <div class="dialog-actions">
+      <button type="button" class="btn danger" id="nt-delete">Delete</button>
+      <button type="button" class="btn" id="nt-wiki">Save to wiki</button>
+      <button type="button" class="btn" id="nt-copy">Copy</button>
+      <span class="grow"></span><button value="cancel" class="btn">Close</button><button value="ok" class="btn primary">Save</button></div>
+  </form>
+</dialog>
+
+<dialog id="fix-dialog" class="wide">
+  <form method="dialog">
+    <h2 id="fx-title">Fix</h2>
+    <p id="fx-text" class="muted small"></p>
+    <label id="fx-page-wrap" hidden>Which page should AI change?<select id="fx-page"></select></label>
+    <div class="toolbar" id="fx-go-bar" hidden><button type="button" class="btn primary" id="fx-go">Propose changes</button></div>
+    <p id="fx-status" class="muted small"></p>
+    <div id="fx-lines"></div>
+    <div id="fx-result" hidden>
+      <div class="seg" id="fx-seg"><button type="button" data-v="diff" class="on">Changes</button><button type="button" data-v="preview">Preview</button></div>
+      <div id="fx-diff" class="diffbox"></div>
+      <div id="fx-preview" class="prose" hidden></div>
+    </div>
+    <div class="dialog-actions"><span class="muted small">The previous version of every changed page is kept in its History.</span><span class="grow"></span>
+      <button value="cancel" class="btn">Cancel</button><button type="button" class="btn primary" id="fx-apply" disabled>Apply</button></div>
+  </form>
+</dialog>
+
+<dialog id="safe-dialog" class="wide">
+  <form method="dialog">
+    <h2>Fix the safe ones</h2>
+    <p class="muted small">These fixes only touch links and paper records and need no judgement. Untick anything you want to leave. Afterwards a quick check runs to confirm.</p>
+    <div id="sf-list" class="sf-list"></div>
+    <div class="dialog-actions"><span class="grow"></span><button value="cancel" class="btn">Cancel</button><button type="button" class="btn primary" id="sf-apply">Apply selected</button></div>
+  </form>
+</dialog>
+
+<dialog id="prompt-dialog">
+  <form method="dialog">
+    <h2 id="pd-title"></h2>
+    <p id="pd-text" class="muted small"></p>
+    <input id="pd-input">
+    <select id="pd-select" hidden></select>
+    <label class="small muted" id="pd-check-wrap" hidden><input type="checkbox" id="pd-check" checked> <span id="pd-check-label"></span></label>
+    <div class="dialog-actions"><span class="grow"></span><button value="cancel" class="btn">Cancel</button><button value="ok" class="btn primary" id="pd-ok">OK</button></div>
+  </form>
+</dialog>
+
+<dialog id="disclaimer-dialog">
+  <form method="dialog">
+    <h2>Disclaimer</h2>
+    <div class="prose small disclaimer-text">
+      <p>Literature Lab is free, open-source software, provided <b>"as is", without warranty of any kind</b> (see the MIT license).
+        You use it entirely <b>at your own risk</b>. To the extent permitted by law, the author is not liable for any loss or damage
+        arising from its use, including lost or corrupted data, wrong results, or problems with your computer.</p>
+      <ul>
+        <li><b>Check what the model writes.</b> Wiki pages, answers, references, drafts and podcasts are generated by a language model
+          and can be wrong, incomplete or invented. Verify everything against the original papers before you use it in teaching,
+          publications or any other work.</li>
+        <li><b>Keep backups.</b> You are responsible for your own data. Back up the <code>data</code> folder regularly.</li>
+        <li><b>Respect copyright.</b> You are responsible for respecting the copyright and licence terms of all material
+          you use with this app and of anything you create or share with it.</li>
+        <li><b>Third-party software.</b> Ollama, the language and embedding models, the voice model and CrossRef are separate
+          products under their own licences and terms. Literature Lab is not affiliated with them.</li>
+        <li><b>Personal project.</b> This is a personal project of its author, not an official product or service of any
+          university or employer, and it comes without support.</li>
+      </ul>
+    </div>
+    <div class="dialog-actions"><span class="grow"></span><button value="ok" class="btn primary">Close</button></div>
+  </form>
+</dialog>
+
+<dialog id="build-dialog">
+  <form method="dialog">
+    <h2 id="build-title">Build wiki</h2>
+    <div id="build-notice" class="small muted"></div>
+    <p id="build-warning" class="error" hidden>The previous response was interrupted. Check the existing page first. Retrying may use quota again.</p>
+    <label class="small"><input type="checkbox" id="build-related" checked> Update related pages such as concepts</label>
+    <label class="small"><input type="checkbox" id="build-overview" checked> Update the project overview after each paper</label>
+    <div class="small muted">Long PDFs are analysed in segments. Each segment and each additional page can require another request. Locked pages keep their text.</div>
+    <div class="dialog-actions"><span class="grow"></span><button value="cancel" class="btn">Cancel</button><button value="ok" id="build-submit" class="btn primary">Build wiki</button></div>
+  </form>
+</dialog>
+
+<dialog id="subscription-dialog">
+  <form method="dialog">
+    <h2>ChatGPT Subscription &amp; Model</h2>
+    <div id="sub-status-card" class="sub-card">
+      <div id="sub-status-title"><b>Checking subscription status…</b></div>
+      <div id="sub-status-detail" class="muted small"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn primary small-btn" id="sub-resume-btn" hidden>Resume after checking usage</button>
+      </div>
+    </div>
+
+    <label>Available model
+      <div class="sub-row">
+        <select id="sub-model-select">
+          <option value="">-- Connect &amp; refresh models --</option>
+        </select>
+        <button type="button" class="btn" id="sub-refresh-models">Refresh models</button>
+        <button type="button" class="btn primary" id="sub-save-model">Save model</button>
+      </div>
+    </label>
+    <div id="sub-model-warn" class="error" hidden></div>
+
+    <div class="sub-notice small">
+      <b>Privacy &amp; usage notice:</b> Subscription requests send selected text to OpenAI (<code>store: false</code> does not mean offline).
+      Set a weekly limit for this app and disable extra credits in ChatGPT settings.
+      <a id="sub-usage-link" href="https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites" target="_blank" rel="noopener noreferrer">OpenAI usage &amp; subscription guide ↗</a>
+    </div>
+
+    <label>Synthetic streaming test
+      <div class="sub-row">
+        <input id="sub-test-prompt" type="text" value="Reply with the single word hello.">
+        <button type="button" class="btn" id="sub-test-run">Send synthetic test</button>
+      </div>
+    </label>
+    <pre id="sub-test-output" class="sub-output" hidden></pre>
+
+    <div class="sub-usage-box">
+      <div class="sub-usage-head">
+        <b>Recorded token usage</b>
+        <span id="sub-usage-summary" class="muted small">Loading…</span>
+      </div>
+      <div id="sub-usage-recent" class="sub-usage-list small"></div>
+    </div>
+
+    <div class="dialog-actions"><span class="grow"></span><button value="cancel" class="btn">Close</button></div>
+  </form>
+</dialog>
+
+<div id="toast" hidden></div>
+<script>
+  // Shows any script error on screen, so problems are visible instead of buttons silently doing nothing.
+  window.addEventListener("error", (e) => {
+    const t = document.getElementById("toast"); if (!t) return;
+    t.textContent = "Something went wrong in the page: " + (e.message || e) + " (please send a screenshot)";
+    t.hidden = false; setTimeout(() => (t.hidden = true), 15000);
+  });
+</script>
+<script src="/static/app.js?v=10"></script>
+</body>
+</html>

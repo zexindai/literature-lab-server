@@ -1,0 +1,44 @@
+services:
+  literature-lab:
+    image: literature-lab:local
+    container_name: ${COMPOSE_PROJECT_NAME:-literature-lab}
+    pull_policy: never
+    build: .
+    user: "10002:10002"
+    ports:
+      - "127.0.0.1:${LITERATURE_LAB_PORT:-8765}:8765"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    environment:
+      LITERATURE_LAB_DATA_DIR: /var/lib/literature-lab
+      LITERATURE_LAB_AUTO_INGEST: ${LITERATURE_LAB_AUTO_INGEST:-false}
+      LITERATURE_LAB_CROSSREF_ENABLED: ${LITERATURE_LAB_CROSSREF_ENABLED:-true}
+      LITERATURE_LAB_LLM_PROVIDER: ${LITERATURE_LAB_LLM_PROVIDER:-subscription}
+      LITERATURE_LAB_EMBED_MODEL: ${LITERATURE_LAB_EMBED_MODEL:-}
+      GCP_LLM_BRIDGE_BASE_URL: ${GCP_LLM_BRIDGE_BASE_URL:-}
+      GCP_LLM_BRIDGE_API_KEY: ${GCP_LLM_BRIDGE_API_KEY:-}
+      GCP_LLM_BRIDGE_EMBEDDING_MODEL: ${GCP_LLM_BRIDGE_EMBEDDING_MODEL:-}
+      GCP_LLM_BRIDGE_EMBEDDING_DIMENSIONS: ${GCP_LLM_BRIDGE_EMBEDDING_DIMENSIONS:-}
+    volumes:
+      - literature_data:/var/lib/literature-lab
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-EBs",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=2)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  literature_data:

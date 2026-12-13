@@ -1,0 +1,4 @@
+onnxruntime>=1.20
+phonemizer>=3.4
+espeakng-loader>=0.2.4
+lameenc>=1.7
