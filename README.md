@@ -1,43 +1,73 @@
 # Literature Lab
 
-基于 [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab)（MIT 协议）的自托管学术文献管理与 Markdown Wiki 应用，保留 FastAPI、SQLite（FTS5）、PyMuPDF 按页解析与本地项目 Wiki，并将模型能力解耦为独立的 `chatgpt-oauth` 订阅服务接入架构。
+English | [简体中文](README.zh-CN.md)
 
-详细系统边界、接口契约与安全约束见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+A self-hosted, server-ready academic literature manager and Markdown Wiki adapted from [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab) (MIT License, pinned commit `5bb5220`).
 
-## 当前进度
+This repository retains the FastAPI backend, SQLite (FTS5), PyMuPDF page-aware PDF parser, and local project Markdown Wiki, while hardening the server boundary and decoupling text generation and semantic embeddings into isolated external services.
 
-P0 和 P1 已完成验收。P2 和 P3 已实现，新增的检索、问答和 Wiki 流程使用合成 PDF 与模拟订阅服务验证。真实订阅下的公开论文复核仍待完成。
+> **Repository scope**: Neither the external `chatgpt-oauth` service nor the `gcp-llm-bridge` gateway is bundled in this repository—this repository contains the application itself and its client-side adapters (`app/subscription.py`, `app/embeddings.py`, `compose.oauth.yaml`). Without external services attached, local library management and SQLite keyword search still work completely offline.
 
-- 本地文献库管理：项目创建/编辑/删除（移至 `trash`）、PDF 上传去重、元数据本地读取与可选 CrossRef 查询（默认不自动发送论文前两页给 LLM）。
-- 按页解析与本地检索：SQLite FTS5 + 中文/短语子串检索回退，支持按论文范围过滤、精确页码定位与手动重索引。
-- 离线默认安全：`auto_ingest=false`，打开项目、查看文献、重建索引与结构检查（`use_llm=false`）在 `chatgpt-oauth` 未启动时均不触发任何订阅推理；`GET /api/projects/{id}/suggestions` 不自动触发模型调用。
-- 订阅适配器（P1）：通过 `/run/chatgpt-oauth/app.sock` 对接 `chatgpt-oauth`，支持账号模型目录拉取与持久化校验、单在途请求锁、SSE 流式文本与断流 `result_unknown` 保护、`manage_usage` 暂停与确认恢复，以及前端 **Subscription & model…** 状态/测试面板（已完成真实账号 `chatgpt-oauth` 常驻套接字端到端验证）。
-- 容器与反代隔离：Docker 容器以只读根文件系统与非 root 用户 `10002:10002` 运行，仅绑定 `127.0.0.1:8765`，通过 Nginx HTTPS + Basic Auth 反代对外提供服务并剥离 `Authorization` 头。
+Detailed architecture boundaries, API contracts, and security rules are documented in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## 选择检索方式
+## Current Status & Highlights
 
-| 英文界面 | 处理范围 | 订阅用量 |
+P0 (local foundation, Docker & Nginx auth isolation) and P1 (external subscription adapter & per-request token usage tracking) have passed verification. P2 (hybrid/assisted retrieval, page-cited Q&A, segmented single-paper analysis) and P3 (SQLite-checkpointed resumable batch Wiki generation) are implemented and verified with synthetic PDFs and a mock OAuth socket; real-subscription review with public papers remains pending (see [TASKS.md](TASKS.md) and [ACCEPTANCE.md](ACCEPTANCE.md)).
+
+- **Local-first library & metadata**: Project CRUD (soft-delete to `trash`), PDF deduplication, local metadata inspection with optional Crossref lookup (`auto_ingest=false`, `allow_llm_metadata_extract=false`—missing DOIs never silently send paper text to an LLM).
+- **Page-grounded search**: SQLite FTS5 + CJK/phrase substring fallback with per-paper filtering, exact PDF page links, and manual reindexing.
+- **Offline-safe defaults**: Opening projects, browsing papers, reindexing, loading `GET /api/projects/{id}/suggestions`, and offline structure checks (`use_llm=false`) never trigger inference when `chatgpt-oauth` is offline.
+- **External subscription adapter (P1)**: Connects over `/run/chatgpt-oauth/app.sock` to an independent `chatgpt-oauth` container with visible model selection & persistence, a single in-flight request lock, SSE streaming with midstream `result_unknown` protection, `manage_usage` pause with explicit user resume, per-request token usage persistence (`GET /api/subscription/usage`), and a **Subscription & model…** status/probe dialog.
+- **Server hardening & proxy boundary**: Container runs with a read-only root filesystem, non-root `10002:10002`, dropped Linux capabilities, and loopback-only binding (`127.0.0.1:8765`), fronted by an HTTPS + bcrypt Basic Auth Nginx template that strips `Authorization` before forwarding.
+
+## Why Gemini Embeddings?
+
+Literature Lab intentionally separates **semantic vector indexing** from **ChatGPT subscription text generation** and uses Gemini embeddings (`google/gemini-embedding-2` by default via an OpenAI-compatible gateway such as `gcp-llm-bridge`) for four practical reasons:
+
+1. **ChatGPT subscription limitation**: OpenAI's subscription token-sharing preview exposes text generation (`POST /v1/generate`) and does not provide an embeddings endpoint or managed File Search.
+2. **Lightweight self-hosted servers**: Offloading embeddings avoids running a heavyweight local Ollama or GPU inference stack just to build semantic search, while local SQLite FTS5 keyword search remains available with zero external dependencies.
+3. **Cross-lingual retrieval & quota isolation**: `google/gemini-embedding-2` handles cross-lingual academic queries (e.g., Chinese questions retrieving English paper passages), supports task-specific document/query formatting and configurable dimensions (e.g., `3072` or `1536`), keeps upstream Google API keys isolated inside the gateway, and runs independently of ChatGPT's usage window—uploading PDFs and building vector indexes continue to work even when ChatGPT generation is usage-paused.
+4. **Cost fit with Google AI Pro**: A Google AI Pro subscription includes a monthly **$10 / €8 credit** usable in Google AI Studio, which pairs cleanly with a ChatGPT subscription and easily covers embedding costs for a personal academic library.
+
+## Search & Analysis Modes
+
+| UI Control | Scope & Retrieval Path | External Requests |
 |---|---|---|
-| Papers → Search pages | 当前项目的 PDF 原文和页码，默认使用 SQLite 关键词索引 | 无 |
-| Papers → Search with ChatGPT | 将查询发给 OpenAI 扩展中英文检索词，用索引找候选，再将最多 16 段原文交给模型排序。仅展示本地命中的段落和页码 | 最多两次生成，没有候选时跳过排序 |
-| Ask → Expand PDF search with ChatGPT | 对所选 PDF 扩展检索词，回答时由模型选择和引用证据。可单独勾选已标记的笔记。选择 Wiki 时使用整个项目的 Wiki | 在原有问答流程上增加一次生成 |
+| `Papers → Search pages` | Current project's extracted PDF pages via local SQLite FTS5 & substring index | None (100% local) |
+| `Papers → Hybrid search` | Combines local keyword hits with Gemini semantic vectors (requires semantic index) | Sends query to embedding gateway; no ChatGPT quota |
+| `Papers → Search with ChatGPT` | Expands query in Chinese/English, fetches local candidates, and ranks up to 16 excerpts | Up to 2 ChatGPT requests (also embeds query via Google if semantic index is enabled) |
+| `Ask → Hybrid search (sends question to Google)` | Adds Gemini semantic retrieval over selected papers before generating the cited answer | Embedding gateway + 1 ChatGPT request |
+| `Ask → Expand PDF search with ChatGPT (+1 request)` | Uses ChatGPT to expand keywords across selected PDFs before cited Q&A (notes require opting into `Include notes marked as sources`; Wiki mode uses project Wiki pages) | +1 ChatGPT request on top of the Q&A turn |
 
-增强检索默认关闭，无需安装本地推理模型。它只能对本地检索命中的段落排序，可能遗漏未命中的证据。引用按钮可定位原始 PDF，仍需人工核对论断。
+Semantic indexing and ChatGPT-assisted search are optional. Retrieval-augmented answers still depend on matched local excerpts and link directly back to PDF page numbers for human verification.
 
-通过 **Build wiki for pending** 或单篇论文详情发起分析。可分别关闭关联页和综述生成。订阅模式会把提取的正文、元数据和相关 Wiki 内容发给 OpenAI，长文会分段提交。限额后在 **Subscription & model…** 确认恢复所有项目的暂停任务。响应中断且结果未知时，只能在单篇详情里明确重试。
+Wiki builds are triggered manually from **Build wiki for pending** or single-paper details (with toggles for related links and overview updates). Long papers are segmented to respect payload limits, pause cleanly on rate/usage limits, reuse validated checkpoints on resume, and require explicit per-paper confirmation to retry an interrupted `result_unknown` step.
 
-## 快速开始
+## Quick Start
 
-### Docker Compose（推荐）
+### 1. Docker Compose (Recommended)
+
+Run locally (library, PDF parsing, keyword search, and optional Gemini embeddings via `.env`):
+
+```sh
+cp .env.example .env   # optional: configure bridge settings for Gemini hybrid search
+docker compose up -d --build
+```
+
+Attach an already-authorized external `chatgpt-oauth` service (mounted read-only on `app_socket`):
 
 ```sh
 export OAUTH_PROJECT=chatgpt-oauth
 docker compose -f compose.yaml -f compose.oauth.yaml up -d --build
 ```
 
-先启动独立 OAuth 服务并完成授权，确保 `OAUTH_PROJECT` 对应其 Compose 项目名。进入 **Subscription & model…** 选择并保存模型。仅使用本地文献库时可直接执行 `docker compose up -d --build`。反代与 HTTPS 认证配置见 [deploy/README.md](deploy/README.md) 与 [deploy/nginx.conf.example](deploy/nginx.conf.example)。
+Then open the app behind your HTTPS reverse proxy and select your model under **Subscription & model…**.
 
-### 本地开发与测试
+### 2. HTTPS Reverse Proxy (Nginx + Basic Auth)
+
+The container listens only on `127.0.0.1:8765`. Always place it behind HTTPS with authentication covering both `/` and `/api/*`. See [deploy/README.md](deploy/README.md), the hardened template [deploy/nginx.conf.example](deploy/nginx.conf.example), and the stdlib bcrypt generator [scripts/generate_htpasswd.py](scripts/generate_htpasswd.py).
+
+### 3. Local Development & Tests
 
 ```sh
 python3 -m venv .venv
@@ -46,11 +76,15 @@ python3 -m venv .venv
 .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8765
 ```
 
-可选的本地播客 TTS 依赖位于 `requirements-podcast.txt`（核心镜像默认不包含，按需安装）。
+- Live embedding gateway smoke test (uses `.env`): `.venv/bin/python -m scripts.verify_embeddings`
+- Live subscription adapter streaming probe: `.venv/bin/python scripts/verify_p1_live.py --base-url http://127.0.0.1:8765`
+- Optional local podcast TTS dependencies live in `requirements-podcast.txt` (excluded from the core Docker image by default).
 
-## 文档导航
+## Documentation & License
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — 架构设计、隐私约束与阶段验收标准
-- [TASKS.md](TASKS.md) — P0–P3 开发任务清单
-- [ACCEPTANCE.md](ACCEPTANCE.md) — 验收项与实测记录
-- [deploy/README.md](deploy/README.md) — Docker 部署、Nginx HTTPS 反代、ChatGPT OAuth 和 [gcp-llm-bridge 向量接口配置](deploy/README.md#5-gcp-llm-bridge-向量接口)
+- [README.zh-CN.md](README.zh-CN.md) — Simplified Chinese README
+- [ARCHITECTURE.md](ARCHITECTURE.md) — Architecture boundaries, data privacy rules, and acceptance criteria *(Simplified Chinese)*
+- [TASKS.md](TASKS.md) — P0–P3 implementation checklist *(Simplified Chinese)*
+- [ACCEPTANCE.md](ACCEPTANCE.md) — Test & verification records *(Simplified Chinese)*
+- [deploy/README.md](deploy/README.md) — Docker, Nginx HTTPS Basic Auth, `chatgpt-oauth`, and `gcp-llm-bridge` setup *(Simplified Chinese)*
+- [LICENSE](LICENSE) — MIT License (Copyright 2026 Dries Faems)
