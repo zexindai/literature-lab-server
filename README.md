@@ -10,14 +10,13 @@ This repository retains the FastAPI backend, SQLite (FTS5), PyMuPDF page-aware P
 
 Detailed architecture boundaries, API contracts, and security rules are documented in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## Current Status & Highlights
-
-P0 (local foundation, Docker & Nginx auth isolation) and P1 (external subscription adapter & per-request token usage tracking) have passed verification. P2 (hybrid/assisted retrieval, page-cited Q&A, segmented single-paper analysis) and P3 (SQLite-checkpointed resumable batch Wiki generation) are implemented and verified with synthetic PDFs and a mock OAuth socket; real-subscription review with public papers remains pending (see [TASKS.md](TASKS.md) and [ACCEPTANCE.md](ACCEPTANCE.md)).
+## Features
 
 - **Local-first library & metadata**: Project CRUD (soft-delete to `trash`), PDF deduplication, local metadata inspection with optional Crossref lookup (`auto_ingest=false`, `allow_llm_metadata_extract=false`—missing DOIs never silently send paper text to an LLM).
 - **Page-grounded search**: SQLite FTS5 + CJK/phrase substring fallback with per-paper filtering, exact PDF page links, and manual reindexing.
 - **Offline-safe defaults**: Opening projects, browsing papers, reindexing, loading `GET /api/projects/{id}/suggestions`, and offline structure checks (`use_llm=false`) never trigger inference when `chatgpt-oauth` is offline.
-- **External subscription adapter (P1)**: Connects over `/run/chatgpt-oauth/app.sock` to an independent `chatgpt-oauth` container with visible model selection & persistence, a single in-flight request lock, SSE streaming with midstream `result_unknown` protection, `manage_usage` pause with explicit user resume, per-request token usage persistence (`GET /api/subscription/usage`), and a **Subscription & model…** status/probe dialog.
+- **Resumable Wiki & cited Q&A**: Schema-validated Markdown Wiki generation with long-paper segmentation, page-citation verification, SQLite step checkpoints for resuming interrupted/rate-limited jobs, and optional concept/overview batch updates.
+- **External subscription adapter**: Connects over `/run/chatgpt-oauth/app.sock` to an independent `chatgpt-oauth` container with visible model selection & persistence, a single in-flight request lock, SSE streaming with midstream `result_unknown` protection, `manage_usage` pause with explicit user resume, per-request token usage persistence (`GET /api/subscription/usage`), and a **Subscription & model…** status/probe dialog.
 - **Server hardening & proxy boundary**: Container runs with a read-only root filesystem, non-root `10002:10002`, dropped Linux capabilities, and loopback-only binding (`127.0.0.1:8765`), fronted by an HTTPS + bcrypt Basic Auth Nginx template that strips `Authorization` before forwarding.
 
 ## Why Gemini Embeddings?
@@ -83,8 +82,6 @@ python3 -m venv .venv
 ## Documentation & License
 
 - [README.zh-CN.md](README.zh-CN.md) — Simplified Chinese README
-- [ARCHITECTURE.md](ARCHITECTURE.md) — Architecture boundaries, data privacy rules, and acceptance criteria *(Simplified Chinese)*
-- [TASKS.md](TASKS.md) — P0–P3 implementation checklist *(Simplified Chinese)*
-- [ACCEPTANCE.md](ACCEPTANCE.md) — Test & verification records *(Simplified Chinese)*
+- [ARCHITECTURE.md](ARCHITECTURE.md) — System architecture, data boundaries, and privacy/security design *(Simplified Chinese)*
 - [deploy/README.md](deploy/README.md) — Docker, Nginx HTTPS Basic Auth, `chatgpt-oauth`, and `gcp-llm-bridge` setup *(Simplified Chinese)*
 - [LICENSE](LICENSE) — MIT License (Copyright 2026 Dries Faems)

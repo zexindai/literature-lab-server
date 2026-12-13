@@ -8,14 +8,13 @@
 
 详细系统边界、接口契约与安全约束见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
-## 当前进度与核心特性
-
-P0（本地基础、Docker 与 Nginx 认证隔离）与 P1（外部订阅适配器与每次请求 token 用量统计）已完成验收。P2（混合/辅助检索、页码引文问答、长文分段分析）与 P3（SQLite 检查点可恢复批处理 Wiki）已实现并通过合成 PDF 与模拟 OAuth 套接字测试；真实订阅下的公开论文复核仍待完成（见 [TASKS.md](TASKS.md) 与 [ACCEPTANCE.md](ACCEPTANCE.md)）。
+## 核心特性
 
 - **本地文献库管理**：项目创建/编辑/删除（移至 `trash`）、PDF 上传去重、元数据本地读取与可选 Crossref 查询（`auto_ingest=false`、`allow_llm_metadata_extract=false`，DOI 缺失时不会静默发送论文前两页给 LLM）。
 - **按页解析与本地检索**：SQLite FTS5 + 中文/短语子串检索回退，支持按论文范围过滤、精确页码定位与手动重索引。
 - **离线默认安全**：打开项目、查看文献、重建索引、`GET /api/projects/{id}/suggestions` 与离线结构检查（`use_llm=false`）在 `chatgpt-oauth` 未启动时均不触发任何订阅推理。
-- **订阅适配器（P1）**：通过 `/run/chatgpt-oauth/app.sock` 对接独立 `chatgpt-oauth` 服务，支持账号模型目录拉取与持久化校验、单在途请求锁、SSE 流式文本与断流 `result_unknown` 保护、`manage_usage` 暂停与用户确认恢复、每次请求 token 用量统计与 `GET /api/subscription/usage` 汇总，以及前端 **Subscription & model…** 状态/探针面板。
+- **可恢复 Wiki 与引文问答**：Schema 校验的 Markdown Wiki 生成、长文分段、页码引用校验、SQLite 步骤检查点（限额或中断后可恢复并复用已完成步骤），以及可选概念页与综述批处理。
+- **外部订阅适配器**：通过 `/run/chatgpt-oauth/app.sock` 对接独立 `chatgpt-oauth` 服务，支持账号模型目录拉取与持久化校验、单在途请求锁、SSE 流式文本与断流 `result_unknown` 保护、`manage_usage` 暂停与用户确认恢复、每次请求 token 用量统计与 `GET /api/subscription/usage` 汇总，以及前端 **Subscription & model…** 状态/探针面板。
 - **容器与反代隔离**：Docker 容器以只读根文件系统、非 root 用户 `10002:10002` 与丢弃全部 capabilities 运行，仅绑定 `127.0.0.1:8765`，通过 Nginx HTTPS + bcrypt Basic Auth 反代对外提供服务并剥离 `Authorization` 请求头。
 
 ## 为什么向量模型选择 Gemini？
@@ -81,8 +80,6 @@ python3 -m venv .venv
 ## 文档导航与许可
 
 - [README.md](README.md) — English README
-- [ARCHITECTURE.md](ARCHITECTURE.md) — 架构设计、隐私约束与阶段验收标准
-- [TASKS.md](TASKS.md) — P0–P3 开发任务清单
-- [ACCEPTANCE.md](ACCEPTANCE.md) — 验收项与实测记录
+- [ARCHITECTURE.md](ARCHITECTURE.md) — 系统架构、数据边界与隐私安全设计
 - [deploy/README.md](deploy/README.md) — Docker 部署、Nginx HTTPS 反代、`chatgpt-oauth` 与 `gcp-llm-bridge` 向量接口配置
 - [LICENSE](LICENSE) — MIT 协议（Copyright 2026 Dries Faems）

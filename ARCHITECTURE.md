@@ -1,6 +1,6 @@
 # Literature Lab 架构与订阅接入设计
 
-**状态**　设计提案 · 2026-12-13 · 个人自托管
+**定位**　个人自托管学术文献管理与 Markdown Wiki 服务
 
 以 [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab) 为基础，保留 FastAPI、SQLite、PDF 解析、页码检索和 Markdown Wiki。上传和整理文献默认在本地完成。用户选定任务后，应用通过独立的 ChatGPT OAuth 服务（`chatgpt-oauth`）请求文本生成。
 
@@ -64,7 +64,7 @@ flowchart LR
 
 ## 3. 上游模块改造
 
-| 原有模块 | 拟议改动 |
+| 上游模块 | 改造说明 |
 |---|---|
 | [app/llm.py](https://github.com/DriesFaems/literature_lab/blob/main/app/llm.py) | 保留 chat、chat_json、chat_page 调用方式。增加订阅适配器，映射消息、进度及错误。生成模型与本地向量服务分别检查状态 |
 | [app/metadata.py](https://github.com/DriesFaems/literature_lab/blob/main/app/metadata.py) | 保留 PDF 属性及可选 Crossref 查询。DOI 匹配失败时默认转人工确认，避免自动发送论文前两页 |
@@ -108,14 +108,3 @@ flowchart LR
 两个服务均不挂载 Docker 控制套接字。默认个人场景可共用当前 `chatgpt-oauth` 实例；如需为 Literature Lab 单独设置应用名、注册与用量上限，可使用独立的 `COMPOSE_PROJECT_NAME` 和 `CHATGPT_OAUTH_APP` 运行独立 Compose 实例，并在本项目只读挂载该实例的 `<project>_app_socket` 卷。升级前停止接收新任务，等待在途请求完成或标记结果未知。若订阅功能异常，暂停任务、禁用订阅适配器，保留文献和索引。仅在用户主动选择后启用已配置的本地模型。
 
 **反代层认证要点**　仅通过 HTTPS 提供访问（HTTP 强制跳转或关闭）；反代层认证统一覆盖页面与所有 `/api/*` 接口；若使用 Nginx `auth_basic`，密码文件使用 bcrypt（`htpasswd -B`）且仅允许反代进程用户只读（`0640`），同时限制认证失败速率并清除透传给后端的 `Authorization` 请求头（`proxy_set_header Authorization "";`）；按 PDF 上传大小设置 `client_max_body_size`，并为流式生成接口关闭代理缓冲（`proxy_buffering off;`）。
-
-## 6. 验收顺序
-
-| 阶段 | 交付物 | 验收条件 |
-|---|---|---|
-| P0 本地基础 | 文献管理、按页检索、元数据导入 | 未启动 OAuth 服务时仍可使用本地功能。DOI 缺失、打开项目和重建索引均不发起订阅推理。未认证的页面与 API 请求均被 HTTPS 反代认证层拦截（如返回 401 或跳转认证网关），反代凭据头不透传给后端，且 `127.0.0.1:8765` 未直接对外暴露 |
-| P1 适配器 | 状态展示、模型选择、流式文本请求 | 用模拟接口验证成功、限额、断流与权限错误。用合成文本完成一次授权后的端到端测试 |
-| P2 文献分析 | 手动问答、单篇分析、Wiki 写入 | 使用可公开处理的论文复核页码、引文和长文覆盖范围。无效 JSON 或无效引用不落库 |
-| P3 批处理 | 可恢复队列、概念与综述更新 | 限额后暂停，重启后保留进度，已完成且输入未改变的步骤不会重复提交 |
-
-**待实测**　真实账号可用模型、长文分段后的证据覆盖率、结构化结果有效率与用量。未验证前不承诺每周处理篇数或固定成本。

@@ -1,4 +1,4 @@
-# P1+ override: attach chatgpt-oauth app_socket read-only.
+# Compose override: attach external chatgpt-oauth app_socket read-only.
 # Usage: OAUTH_PROJECT=chatgpt-oauth docker compose -f compose.yaml -f compose.oauth.yaml up -d
 # NEVER mount chatgpt-oauth credentials, admin_socket, or /var/run/docker.sock into Literature Lab.
 

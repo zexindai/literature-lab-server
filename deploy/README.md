@@ -2,7 +2,7 @@
 
 Literature Lab 容器仅监听宿主机回环地址 `127.0.0.1:8765`，不直接对外开放端口。对外访问需经宿主机 HTTPS 反向代理统一完成认证。
 
-## 1. 本地基础版（P0）Docker Compose 启动
+## 1. Docker Compose 本地启动
 
 构建并以后台方式启动容器（只读根文件系统、非 root `10002:10002`、丢弃全部内核 capabilities）：
 
@@ -63,9 +63,9 @@ sudo nginx -t && sudo systemctl reload nginx
 
 全部文献 PDF、SQLite 数据库（`library.db`）和 Markdown Wiki 存储在命名卷 `literature_data`（容器内 `/var/lib/literature-lab`）。常规备份前建议先暂停或保持容器静默后导出该卷数据。
 
-## 4. 接入 chatgpt-oauth（P1+）
+## 4. 接入外部 chatgpt-oauth 服务
 
-当 `chatgpt-oauth` 常驻服务通过 A6 验收并运行后，通过覆盖文件只读挂载其业务套接字卷 `${OAUTH_PROJECT}_app_socket`：
+当外部 `chatgpt-oauth` 服务完成授权并运行后，通过覆盖文件只读挂载其业务套接字卷 `${OAUTH_PROJECT}_app_socket`：
 
 ```sh
 docker compose build
