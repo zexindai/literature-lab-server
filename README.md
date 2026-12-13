@@ -1,6 +1,6 @@
 # Literature Lab
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](doc/README.zh-CN.md)
 
 A self-hosted, server-ready academic literature manager and Markdown Wiki adapted from [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab) (MIT License, pinned commit `5bb5220`).
 
@@ -8,7 +8,7 @@ This repository retains the FastAPI backend, SQLite (FTS5), PyMuPDF page-aware P
 
 > **Repository scope**: Neither the external `chatgpt-oauth` service nor the `gcp-llm-bridge` gateway is bundled in this repository—this repository contains the application itself and its client-side adapters (`app/subscription.py`, `app/embeddings.py`, `compose.oauth.yaml`). Without external services attached, local library management and SQLite keyword search still work completely offline.
 
-Detailed architecture boundaries, API contracts, and security rules are documented in [ARCHITECTURE.md](ARCHITECTURE.md).
+Detailed architecture boundaries, API contracts, and security rules are documented in [doc/ARCHITECTURE.md](doc/ARCHITECTURE.md).
 
 ## Features
 
@@ -64,7 +64,7 @@ Then open the app behind your HTTPS reverse proxy and select your model under **
 
 ### 2. HTTPS Reverse Proxy (Nginx + Basic Auth)
 
-The container listens only on `127.0.0.1:8765`. Always place it behind HTTPS with authentication covering both `/` and `/api/*`. See [deploy/README.md](deploy/README.md), the hardened template [deploy/nginx.conf.example](deploy/nginx.conf.example), and the stdlib bcrypt generator [scripts/generate_htpasswd.py](scripts/generate_htpasswd.py).
+The container listens only on `127.0.0.1:8765`. Always place it behind HTTPS with authentication covering both `/` and `/api/*`. See [doc/DEPLOYMENT.md](doc/DEPLOYMENT.md), the hardened template [deploy/nginx.conf.example](deploy/nginx.conf.example), and the stdlib bcrypt generator [scripts/generate_htpasswd.py](scripts/generate_htpasswd.py).
 
 ### 3. Local Development & Tests
 
@@ -81,7 +81,7 @@ python3 -m venv .venv
 
 ## Documentation & License
 
-- [README.zh-CN.md](README.zh-CN.md) — Simplified Chinese README
-- [ARCHITECTURE.md](ARCHITECTURE.md) — System architecture, data boundaries, and privacy/security design *(Simplified Chinese)*
-- [deploy/README.md](deploy/README.md) — Docker, Nginx HTTPS Basic Auth, `chatgpt-oauth`, and `gcp-llm-bridge` setup *(Simplified Chinese)*
+- [doc/README.zh-CN.md](doc/README.zh-CN.md) — Simplified Chinese README
+- [doc/ARCHITECTURE.md](doc/ARCHITECTURE.md) — System architecture, data boundaries, and privacy/security design *(Simplified Chinese)*
+- [doc/DEPLOYMENT.md](doc/DEPLOYMENT.md) — Docker, Nginx HTTPS Basic Auth, `chatgpt-oauth`, and `gcp-llm-bridge` setup *(Simplified Chinese)*
 - [LICENSE](LICENSE) — MIT License (Copyright 2026 Dries Faems)

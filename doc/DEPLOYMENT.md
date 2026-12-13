@@ -39,7 +39,7 @@ sudo chmod 0640 deploy/auth/literature-lab.htpasswd
 
 （若使用 `apache2-utils`，可执行 `sudo htpasswd -B -c /etc/nginx/literature-lab.htpasswd <username>`。）
 
-2. 复制模板 [nginx.conf.example](nginx.conf.example) 为 `/etc/nginx/conf.d/literature-lab.conf`，并将其中的域名、TLS 证书与密钥路径、`auth_basic_user_file` 替换为实际环境值：
+2. 复制模板 [deploy/nginx.conf.example](../deploy/nginx.conf.example) 为 `/etc/nginx/conf.d/literature-lab.conf`，并将其中的域名、TLS 证书与密钥路径、`auth_basic_user_file` 替换为实际环境值：
 
 ```sh
 sudo cp deploy/nginx.conf.example /etc/nginx/conf.d/literature-lab.conf

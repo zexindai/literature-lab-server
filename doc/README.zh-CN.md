@@ -1,6 +1,6 @@
 # Literature Lab
 
-[English](README.md) | 简体中文
+[English](../README.md) | 简体中文
 
 基于 [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab)（MIT 协议，固定基线提交 `5bb5220`）改造的自托管服务器版学术文献管理与 Markdown Wiki 应用，保留 FastAPI、SQLite（FTS5）、PyMuPDF 按页解析与本地项目 Wiki，并将服务端安全边界加固，同时将文本生成与语义向量能力解耦至外部独立服务。
 
@@ -62,7 +62,7 @@ docker compose -f compose.yaml -f compose.oauth.yaml up -d --build
 
 ### 2. HTTPS 反向代理（Nginx + Basic Auth）
 
-容器仅绑定 `127.0.0.1:8765`，生产访问请配置覆盖 `/` 与 `/api/*` 的 HTTPS 反代认证。详见 [deploy/README.md](deploy/README.md)、通用脱敏模板 [deploy/nginx.conf.example](deploy/nginx.conf.example) 与 bcrypt 密码生成脚本 [scripts/generate_htpasswd.py](scripts/generate_htpasswd.py)。
+容器仅绑定 `127.0.0.1:8765`，生产访问请配置覆盖 `/` 与 `/api/*` 的 HTTPS 反代认证。详见 [DEPLOYMENT.md](DEPLOYMENT.md)、通用脱敏模板 [deploy/nginx.conf.example](../deploy/nginx.conf.example) 与 bcrypt 密码生成脚本 [scripts/generate_htpasswd.py](../scripts/generate_htpasswd.py)。
 
 ### 3. 本地开发与测试
 
@@ -79,7 +79,7 @@ python3 -m venv .venv
 
 ## 文档导航与许可
 
-- [README.md](README.md) — English README
+- [README.md](../README.md) — English README
 - [ARCHITECTURE.md](ARCHITECTURE.md) — 系统架构、数据边界与隐私安全设计
-- [deploy/README.md](deploy/README.md) — Docker 部署、Nginx HTTPS 反代、`chatgpt-oauth` 与 `gcp-llm-bridge` 向量接口配置
-- [LICENSE](LICENSE) — MIT 协议（Copyright 2026 Dries Faems）
+- [DEPLOYMENT.md](DEPLOYMENT.md) — Docker 部署、Nginx HTTPS 反代、`chatgpt-oauth` 与 `gcp-llm-bridge` 向量接口配置
+- [LICENSE](../LICENSE) — MIT 协议（Copyright 2026 Dries Faems）
