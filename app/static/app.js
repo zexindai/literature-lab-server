@@ -341,13 +341,13 @@ function renderDrawer() {
       <button class="btn primary" id="d-save">Save</button>
       <a class="btn" href="/api/papers/${p.id}/pdf" target="_blank">Open PDF</a>
       <button class="btn" id="d-reindex">Reindex pages</button>
-      ${p.passages > p.embedded && !buildingVectors(p) ? '<button class="btn" id="d-vectors">Index with Gemini</button>' : ""}
+      ${p.passages > p.embedded && !buildingVectors(p) ? '<button class="btn" id="d-vectors">Build semantic index</button>' : ""}
       <button class="btn" id="d-chat">Ask about this paper</button>
       ${p.wiki_status === "done" ? `<button class="btn" id="d-wiki">Open wiki page</button>` : ""}
       <button class="btn" id="d-ingest" ${["running", "queued", "paused"].includes(p.wiki_status) ? "disabled" : ""}>${p.wiki_status === "unknown" ? "Review and retry" : p.wiki_status === "done" ? "Rebuild wiki page" : "Add to wiki"}</button>
       <button class="btn danger" id="d-delete">Remove</button>
     </div>
-    ${p.wiki_status === "paused" ? '<div class="muted small">Open subscription settings to resume paused jobs.</div>' : ""}
+    ${p.wiki_status === "paused" ? '<div class="muted small">Open model status to resume paused jobs.</div>' : ""}
     ${["failed", "paused", "unknown"].includes(p.wiki_status) ? `<div class="error">Wiki build ${esc(p.wiki_status)}: ${esc(p.wiki_error)}</div>` : ""}
     <div class="muted small">File: ${esc(p.filename)}${p.citekey ? " · citekey: " + esc(p.citekey) : ""} · added ${esc((p.added_at || "").replace("T", " "))}</div>`;
   $("#drawer-body").querySelectorAll("[data-k]").forEach((el) => (el.oninput = () => (drawerDirty = true)));
