@@ -75,7 +75,7 @@ python3 -m venv .venv
 
 ## Documentation & License
 
+- [doc/ARCHITECTURE.md](doc/ARCHITECTURE.md) ([简体中文](doc/ARCHITECTURE.zh-CN.md)) — System architecture, data boundaries, and privacy/security design
+- [doc/DEPLOYMENT.md](doc/DEPLOYMENT.md) ([简体中文](doc/DEPLOYMENT.zh-CN.md)) — Docker, Nginx HTTPS Basic Auth, OpenAI API / `llm-bridge`, and optional Ollama setup
 - [doc/README.zh-CN.md](doc/README.zh-CN.md) — Simplified Chinese README
-- [doc/ARCHITECTURE.md](doc/ARCHITECTURE.md) — System architecture, data boundaries, and privacy/security design *(Simplified Chinese)*
-- [doc/DEPLOYMENT.md](doc/DEPLOYMENT.md) — Docker, Nginx HTTPS Basic Auth, OpenAI API / `llm-bridge`, and optional Ollama setup *(Simplified Chinese)*
 - [LICENSE](LICENSE) — MIT License (Copyright 2026 Dries Faems)

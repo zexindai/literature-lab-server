@@ -1,40 +1,42 @@
-# 部署与配置指南
+# Deployment & Configuration Guide
 
-Literature Lab 容器仅监听宿主机回环地址 `127.0.0.1:8765`，不直接对外开放端口。对外访问需经宿主机 HTTPS 反向代理统一完成认证。
+English | [简体中文](DEPLOYMENT.zh-CN.md)
 
-## 1. 准备环境变量并启动容器
+The Literature Lab container binds strictly to host loopback `127.0.0.1:8765` and never exposes public ports directly. External access must go through an authenticated HTTPS reverse proxy on the host.
 
-1. 复制环境模板，按需填写标准 OpenAI 接口（或 `llm-bridge` 等兼容网关）配置：
+## 1. Environment Setup & Docker Compose
+
+1. Copy `.env.example` to `.env` and fill in your Standard OpenAI API (or `llm-bridge`) settings as needed:
 
 ```sh
 cp .env.example .env
 ```
 
-2. 构建并以后台方式启动容器（只读根文件系统、非 root `10002:10002`、丢弃全部内核 capabilities）：
+2. Build and start the hardened container (read-only root filesystem, non-root `10002:10002`, all Linux capabilities dropped):
 
 ```sh
 docker compose up -d --build
 docker compose ps
 ```
 
-3. 检查本地健康状态与端口绑定（确认仅绑定 `127.0.0.1:8765`）：
+3. Verify local health and loopback-only binding (`127.0.0.1:8765`):
 
 ```sh
 curl -fsS http://127.0.0.1:8765/healthz
 curl -fsS http://127.0.0.1:8765/api/status
 ```
 
-## 2. 创建 bcrypt 密码文件与 HTTPS 反代（Nginx）
+## 2. bcrypt Password File & HTTPS Reverse Proxy (Nginx)
 
-1. 若宿主机安装了 `apache2-utils`，可使用 `htpasswd -B` 生成认证文件；未安装时也可使用仓库自带的交互式脚本 [generate_htpasswd.py](../scripts/generate_htpasswd.py) 生成 bcrypt（`$2b$`）密码文件（密码不经过命令行参数或终端回显），并限制仅反代进程用户组可读（`0640`）：
+1. Generate a bcrypt (`$2b$`) htpasswd file using `htpasswd -B` (`apache2-utils`) or the bundled stdlib script [generate_htpasswd.py](../scripts/generate_htpasswd.py) (prompts securely without passing passwords in CLI arguments) and restrict permissions to `0640` readable only by the Nginx worker group:
 
 ```sh
-# 方式 A：标准路径 /etc/nginx/literature-lab.htpasswd
+# Option A: standard /etc/nginx/literature-lab.htpasswd
 sudo python3 scripts/generate_htpasswd.py --output /etc/nginx/literature-lab.htpasswd
 sudo chown root:www-data /etc/nginx/literature-lab.htpasswd
 sudo chmod 0640 /etc/nginx/literature-lab.htpasswd
 
-# 方式 B：项目目录内 deploy/auth/literature-lab.htpasswd（已由 .gitignore 排除）
+# Option B: repo-local deploy/auth/literature-lab.htpasswd (excluded by .gitignore)
 sudo python3 scripts/generate_htpasswd.py
 sudo chown <your-user>:www-data deploy/auth
 sudo chmod 0750 deploy/auth
@@ -42,62 +44,62 @@ sudo chown root:www-data deploy/auth/literature-lab.htpasswd
 sudo chmod 0640 deploy/auth/literature-lab.htpasswd
 ```
 
-（若使用 `apache2-utils`，可执行 `sudo htpasswd -B -c /etc/nginx/literature-lab.htpasswd <username>`。）
+(With `apache2-utils`, you can also run `sudo htpasswd -B -c /etc/nginx/literature-lab.htpasswd <username>`.)
 
-2. 复制模板 [deploy/nginx.conf.example](../deploy/nginx.conf.example) 为 `/etc/nginx/conf.d/literature-lab.conf`，并将其中的域名、TLS 证书与密钥路径、`auth_basic_user_file` 替换为实际环境值：
+2. Copy [deploy/nginx.conf.example](../deploy/nginx.conf.example) to `/etc/nginx/conf.d/literature-lab.conf` and replace the server domain, TLS certificate/key paths, and `auth_basic_user_file`:
 
 ```sh
 sudo cp deploy/nginx.conf.example /etc/nginx/conf.d/literature-lab.conf
 sudo chmod 0644 /etc/nginx/conf.d/literature-lab.conf
 ```
 
-   站点配置要点：
-   - 仅通过 HTTPS 提供访问（若宿主机 `/etc/nginx/nginx.conf` 已全局配置 80→443 跳转，可省略示例中的 80 端口 `server` 块）
-   - 在 `server` 级启用 `auth_basic` 覆盖 `/` 与全部 `/api/*`，并配置 `limit_req` 限流（`429`）
-   - 设置 `proxy_set_header Authorization "";`，防止反代凭据透传给后端
-   - 为 `/api/` 设置 `proxy_buffering off;`、`proxy_request_buffering off;`、`gzip off;` 并调大 `client_max_body_size`（`100m`）
-   - **严禁**通过此反代暴露未经认证的后端管理端口或私有 `.env` 配置
+   Key reverse-proxy rules:
+   - Serve over HTTPS only (omit the port-80 server block if `/etc/nginx/nginx.conf` already redirects port 80 globally)
+   - Apply server-level `auth_basic` across both `/` and `/api/*` with `limit_req` (`429`)
+   - Clear proxy auth headers with `proxy_set_header Authorization "";`
+   - Set `proxy_buffering off;`, `proxy_request_buffering off;`, `gzip off;` on `/api/`, and `client_max_body_size 100m;`
+   - **Never** expose unauthenticated loopback ports or private `.env` files
 
-3. 检查语法并重载 Nginx：
+3. Validate and reload Nginx:
 
 ```sh
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-## 3. 数据备份与恢复
+## 3. Data Backup & Restore
 
-全部文献 PDF、SQLite 数据库（`library.db`）和 Markdown Wiki 存储在命名卷 `literature_data`（容器内 `/var/lib/literature-lab`）。常规备份前建议先暂停或保持容器静默后导出该卷数据。
+All uploaded PDFs, the SQLite database (`library.db`), and generated Markdown Wiki files reside in the named Docker volume `literature_data` (mounted at `/var/lib/literature-lab` inside the container). Pause new background jobs before exporting backups from this volume.
 
-## 4. 接入标准 OpenAI API / `llm-bridge` 网关
+## 4. Standard OpenAI API / `llm-bridge` Setup
 
-Literature Lab 通过标准 OpenAI 接口接入外部生成与向量模型：
+Literature Lab connects to external text-generation and embedding models over Standard OpenAI endpoints:
 
-| 环境变量 | 说明 |
+| Environment Variable | Description |
 |---|---|
-| `LITERATURE_LAB_LLM_PROVIDER` | 默认 `openai` |
-| `OPENAI_BASE_URL` | API 基础地址（例如 `https://api.openai.com/v1` 或 `http://<bridge-host>:4000/v1`） |
-| `OPENAI_API_KEY` | 客户端 Bearer 密钥（仅保存在私有 `.env`，勿写入镜像或版本库） |
-| `OPENAI_MODEL` | 默认模型 ID（可选；也可以在界面 **OpenAI model & status…** 中选择并持久化） |
-| `OPENAI_EMBEDDING_BASE_URL` | 可选：向量接口专用基础地址（省略时回退复用 `OPENAI_BASE_URL`） |
-| `OPENAI_EMBEDDING_API_KEY` | 可选：向量接口专用密钥（省略时回退复用 `OPENAI_API_KEY`） |
-| `OPENAI_EMBEDDING_MODEL` | 可选：支持 `google/gemini-embedding-2`、`google/gemini-embedding-001`、`text-embedding-3-small`、`text-embedding-3-large` 等 |
-| `OPENAI_EMBEDDING_DIMENSIONS` | 可选：嵌入维度（如 `google/gemini-embedding-2` 默认 `3072`，可设 `1536`） |
+| `LITERATURE_LAB_LLM_PROVIDER` | Defaults to `openai` |
+| `OPENAI_BASE_URL` | Base API URL (e.g. `https://api.openai.com/v1` or `http://<bridge-host>:4000/v1`) |
+| `OPENAI_API_KEY` | Bearer key stored solely in private `.env` (never committed or baked into images) |
+| `OPENAI_MODEL` | Optional default model ID (can also be picked or entered in **OpenAI model & status…**) |
+| `OPENAI_EMBEDDING_BASE_URL` | Optional dedicated base URL for embeddings (defaults to `OPENAI_BASE_URL` if unset) |
+| `OPENAI_EMBEDDING_API_KEY` | Optional dedicated bearer key for embeddings (defaults to `OPENAI_API_KEY` if unset) |
+| `OPENAI_EMBEDDING_MODEL` | Optional model such as `google/gemini-embedding-2`, `google/gemini-embedding-001`, `text-embedding-3-small`, or `text-embedding-3-large` |
+| `OPENAI_EMBEDDING_DIMENSIONS` | Optional vector dimensions (e.g. `3072` or `1536` for `google/gemini-embedding-2`) |
 
-> 启用远程 `/v1/embeddings` 时，请保持 Ollama 专用变量 `LITERATURE_LAB_EMBED_MODEL` 为空。若使用明文 HTTP 网关地址，仅限可信局域网或本机回环。
+> Keep the legacy Ollama-only variable `LITERATURE_LAB_EMBED_MODEL` empty when using `/v1/embeddings`. If using plaintext HTTP for a gateway URL, restrict it to loopback or a trusted private LAN.
 
-部署完成后，可执行以下脚本做端到端合成测试：
+Verify end-to-end connectivity against a running instance with synthetic text:
 
 ```sh
-# 验证 /v1/models、模型选择、/v1/responses（或 /v1/chat/completions）流式生成及 token 用量落库
+# Verify /v1/models, model persistence, /v1/responses (or /v1/chat/completions) streaming, and token usage
 .venv/bin/python scripts/verify_openai.py --base-url http://127.0.0.1:8765
 
-# 验证 /v1/embeddings 写入与跨语言混合检索（读取 .env）
+# Verify /v1/embeddings ingestion and cross-lingual hybrid search (reads .env)
 .venv/bin/python -m scripts.verify_embeddings
 ```
 
-## 5. 可选本地 Ollama 模式
+## 5. Optional Local Ollama Mode
 
-如需完全离线并在本地通过 Ollama 运行生成（或向量）模型，可在 `.env` 或环境中设置：
+To run generation and embeddings completely locally via Ollama, set in `.env`:
 
 ```sh
 LITERATURE_LAB_LLM_PROVIDER=ollama

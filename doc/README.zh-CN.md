@@ -6,7 +6,7 @@
 
 > **仓库范围说明**：本仓库不包含外部推理服务或向量网关本身（如 `llm-bridge`、OpenAI 官方服务或 Ollama）。未配置外部接口时，PDF 管理、元数据查询/编辑与 SQLite 按页关键词检索依然可以完全离线运行。
 
-详细系统边界、接口契约与安全约束见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+详细系统边界、接口契约与安全约束见 [ARCHITECTURE.zh-CN.md](ARCHITECTURE.zh-CN.md)。
 
 ## 核心特性
 
@@ -56,7 +56,7 @@ docker compose up -d --build
 
 ### 2. HTTPS 反向代理（Nginx + Basic Auth）
 
-容器仅绑定 `127.0.0.1:8765`，生产访问请配置覆盖 `/` 与 `/api/*` 的 HTTPS 反代认证。详见 [DEPLOYMENT.md](DEPLOYMENT.md)、通用脱敏模板 [deploy/nginx.conf.example](../deploy/nginx.conf.example) 与 bcrypt 密码生成脚本 [scripts/generate_htpasswd.py](../scripts/generate_htpasswd.py)。
+容器仅绑定 `127.0.0.1:8765`，生产访问请配置覆盖 `/` 与 `/api/*` 的 HTTPS 反代认证。详见 [DEPLOYMENT.zh-CN.md](DEPLOYMENT.zh-CN.md)、通用脱敏模板 [deploy/nginx.conf.example](../deploy/nginx.conf.example) 与 bcrypt 密码生成脚本 [scripts/generate_htpasswd.py](../scripts/generate_htpasswd.py)。
 
 ### 3. 本地开发与测试
 
@@ -73,7 +73,7 @@ python3 -m venv .venv
 
 ## 文档导航与许可
 
+- [ARCHITECTURE.zh-CN.md](ARCHITECTURE.zh-CN.md)（[English](ARCHITECTURE.md)）— 系统架构、数据边界与隐私安全设计
+- [DEPLOYMENT.zh-CN.md](DEPLOYMENT.zh-CN.md)（[English](DEPLOYMENT.md)）— Docker 部署、Nginx HTTPS 反代、OpenAI 接口与可选 Ollama 配置
 - [README.md](../README.md) — English README
-- [ARCHITECTURE.md](ARCHITECTURE.md) — 系统架构、数据边界与隐私安全设计
-- [DEPLOYMENT.md](DEPLOYMENT.md) — Docker 部署、Nginx HTTPS 反代、OpenAI 接口与可选 Ollama 配置
 - [LICENSE](../LICENSE) — MIT 协议（Copyright 2026 Dries Faems）
