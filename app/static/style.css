@@ -76,6 +76,7 @@ body {
   margin: 0;
   display: flex;
   height: 100vh;
+  overflow-x: hidden;
   font-family: var(--font-sans);
   color: var(--ink);
   background: var(--bg);
@@ -103,16 +104,27 @@ h1, h2, h3 {
   padding: 16px 12px 14px;
   gap: 12px;
   flex-shrink: 0;
-  transition: width 0.2s ease, padding 0.2s ease, opacity 0.15s ease;
+  margin-left: 0;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    margin-left 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.22s ease,
+    visibility 0s linear 0s;
 }
 body.sidebar-collapsed #sidebar {
-  width: 0;
-  padding: 0;
-  border-right: none;
+  margin-left: -256px;
   opacity: 0;
-  overflow: hidden;
   pointer-events: none;
+  visibility: hidden;
+  transition:
+    margin-left 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.18s ease,
+    visibility 0s linear 0.26s;
 }
+.sidebar-backdrop { display: none; }
 .brand {
   display: flex;
   gap: 10px;
@@ -169,6 +181,14 @@ body.sidebar-collapsed #sidebar {
   place-items: center;
   cursor: pointer;
   padding: 0;
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity 0.2s ease, transform 0.2s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+body:not(.sidebar-collapsed) .main-sidebar-open {
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.92);
 }
 .main-sidebar-open:hover {
   border-color: var(--line-strong);
@@ -1704,11 +1724,47 @@ body.resizing-artifact .artifact-iframe { pointer-events: none; }
     top: 0;
     left: 0;
     bottom: 0;
-    z-index: 25;
+    width: min(276px, 82vw);
+    z-index: 26;
+    margin-left: 0;
+    transform: translateX(0);
+    opacity: 1;
     box-shadow: var(--shadow-lg);
+    will-change: transform;
+  }
+  body.sidebar-collapsed #sidebar {
+    margin-left: 0;
+    transform: translateX(-100%);
+    opacity: 1;
+    box-shadow: none;
+  }
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 24;
+    background: var(--backdrop);
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 0.25s ease, visibility 0s linear 0s;
+  }
+  body.sidebar-collapsed .sidebar-backdrop {
+    opacity: 0;
+    pointer-events: none;
+    visibility: hidden;
+    transition: opacity 0.22s ease, visibility 0s linear 0.22s;
+  }
+  #project-view,
+  body.sidebar-collapsed #project-view,
+  body.artifact-open #project-view,
+  body.artifact-open.sidebar-collapsed #project-view {
+    padding: 58px 16px 40px;
   }
   #drop-overlay { left: 0; }
   .q { max-width: 90%; }
   .hc-acts { max-width: 100%; justify-content: flex-start; }
   .hc-item { flex-direction: column; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #sidebar, .sidebar-backdrop, .main-sidebar-open { transition: none !important; }
 }
