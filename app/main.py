@@ -4,6 +4,7 @@ import difflib
 import hashlib
 import io
 import json
+import queue
 import re
 import threading
 import time
@@ -525,6 +526,66 @@ def ask(pid: int, body: AskIn):
     except llm.LLMError as e:
         raise HTTPException(503, str(e))
     return chat_view(project, chat)
+
+
+@app.post("/api/projects/{pid}/ask/stream")
+def ask_stream(pid: int, body: AskIn):
+    project = project_or_404(pid)
+    question = body.question.strip()
+    if not question:
+        raise HTTPException(400, "Empty question")
+    if body.mode not in ("papers", "wiki", "both"):
+        raise HTTPException(400, "mode must be papers, wiki or both")
+
+    q: queue.Queue = queue.Queue()
+    disconnected = threading.Event()
+    sentinel = object()
+
+    def emit(kind: str, payload: dict) -> None:
+        if not disconnected.is_set():
+            q.put((kind, payload))
+
+    def _run() -> None:
+        try:
+            chat = wiki.ask(
+                project,
+                question,
+                mode=body.mode,
+                paper_ids=body.paper_ids,
+                assisted=body.assisted,
+                include_notes=body.include_notes,
+                semantic=body.semantic,
+                on_status=lambda stage, message: emit("status", {"stage": stage, "message": message}),
+                on_delta=lambda text: emit("delta", {"text": text}),
+            )
+            emit("done", chat_view(project, chat))
+        except llm.SubscriptionError as exc:
+            emit("error", exc.to_dict())
+        except llm.LLMError as exc:
+            emit("error", {"code": "ask_error", "detail": str(exc)})
+        except Exception:  # noqa: BLE001
+            emit("error", {"code": "internal_error", "detail": "Request failed."})
+        finally:
+            q.put(sentinel)
+
+    threading.Thread(target=_run, daemon=True, name=f"ask-stream-{pid}").start()
+
+    def _sse():
+        try:
+            while True:
+                item = q.get()
+                if item is sentinel:
+                    break
+                kind, payload = item
+                yield f"event: {kind}\ndata: {json.dumps(payload, separators=(',', ':'))}\n\n"
+        finally:
+            disconnected.set()
+
+    return StreamingResponse(
+        _sse(),
+        media_type="text/event-stream; charset=utf-8",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/api/projects/{pid}/chats")

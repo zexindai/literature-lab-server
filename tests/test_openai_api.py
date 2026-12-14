@@ -481,3 +481,79 @@ def test_openai_requires_explicit_base_url(tmp_path, monkeypatch):
         assert openai_client.is_configured() is False
     finally:
         db.reset_conn()
+
+
+def test_ask_stream_emits_status_deltas_and_saves_citations(openai_env):
+    client, state, _, _ = openai_env
+    assert client.put("/api/llm/model", json={"model": "chatgpt/gpt-6.3-astra"}).status_code == 200
+
+    proj = client.post("/api/projects", json={"name": "Stream Ask Test"}).json()
+    pid = proj["id"]
+    pdf = _make_pdf("Intro page", "Team cohesion improves remote creativity.")
+    assert client.post(f"/api/projects/{pid}/upload", files=[("files", ("team.pdf", pdf, "application/pdf"))]).is_success
+    assert worker.wait_idle()
+
+    expected_reply = "The study evaluates team cohesion in remote teams [1]."
+    state.replies = [expected_reply]
+    with client.stream(
+        "POST",
+        f"/api/projects/{pid}/ask/stream",
+        json={"question": "team cohesion", "mode": "papers"},
+    ) as resp:
+        assert resp.status_code == 200
+        assert "text/event-stream" in resp.headers.get("content-type", "")
+        events = _parse_sse(resp.read().decode("utf-8"))
+
+    statuses = [p for ev, p in events if ev == "status"]
+    deltas = [p["text"] for ev, p in events if ev == "delta"]
+    assert any(s.get("stage") in ("searching", "generating") for s in statuses)
+    assert len(deltas) >= 2
+    assert "".join(deltas) == expected_reply
+
+    done_ev, done_payload = events[-1]
+    assert done_ev == "done"
+    assert done_payload["id"]
+    assert 'class="cite"' in done_payload["html"]
+    assert any(c.get("used") for c in done_payload["citations"])
+    assert done_payload["usage"]["total_tokens"] == 138
+
+    chats = client.get(f"/api/projects/{pid}/chats").json()
+    assert len(chats) == 1
+    assert chats[0]["id"] == done_payload["id"]
+    assert chats[0]["usage"]["total_tokens"] == 138
+
+
+def test_ask_stream_rejects_invalid_citation_and_midstream_drop(openai_env):
+    client, state, _, _ = openai_env
+    assert client.put("/api/llm/model", json={"model": "chatgpt/gpt-6.3-astra"}).status_code == 200
+
+    proj = client.post("/api/projects", json={"name": "Stream Error Test"}).json()
+    pid = proj["id"]
+    pdf = _make_pdf("Intro page", "Team cohesion improves remote creativity.")
+    assert client.post(f"/api/projects/{pid}/upload", files=[("files", ("team.pdf", pdf, "application/pdf"))]).is_success
+    assert worker.wait_idle()
+
+    state.replies = ["Unsupported claim [99]."]
+    with client.stream(
+        "POST",
+        f"/api/projects/{pid}/ask/stream",
+        json={"question": "team cohesion", "mode": "papers"},
+    ) as resp:
+        assert resp.status_code == 200
+        events_invalid = _parse_sse(resp.read().decode("utf-8"))
+    assert events_invalid[-1][0] == "error"
+    assert events_invalid[-1][1]["code"] == "ask_error"
+    assert client.get(f"/api/projects/{pid}/chats").json() == []
+
+    state.generate_mode = "drop_midstream"
+    with client.stream(
+        "POST",
+        f"/api/projects/{pid}/ask/stream",
+        json={"question": "team cohesion", "mode": "papers"},
+    ) as resp:
+        assert resp.status_code == 200
+        events_drop = _parse_sse(resp.read().decode("utf-8"))
+    assert events_drop[-1][0] == "error"
+    assert events_drop[-1][1]["code"] == "result_unknown"
+    assert events_drop[-1][1]["partial_received"] is True
+    assert client.get(f"/api/projects/{pid}/chats").json() == []

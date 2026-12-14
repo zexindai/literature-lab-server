@@ -711,7 +711,8 @@ def select_pages(project: dict, question: str, max_pages: int = 8) -> list[str]:
 
 
 def ask(project: dict, question: str, mode: str = "wiki", paper_ids=None, *,
-        assisted=False, include_notes=False, semantic=False) -> dict:
+        assisted=False, include_notes=False, semantic=False,
+        on_status=None, on_delta=None) -> dict:
     """Answers from the wiki, the papers, or both; stores the exchange in the chat history."""
     from . import retrieval
     available = {r["id"] for r in db.query("SELECT id FROM papers WHERE project_id=?", (project["id"],))}
@@ -731,7 +732,8 @@ def ask(project: dict, question: str, mode: str = "wiki", paper_ids=None, *,
     with steps.gate.turn(interactive=True):
         r = retrieval.answer(project, question, mode=mode, paper_ids=[i for i in scope if i > 0],
                              history=prev, assisted=assisted, include_notes=include_notes,
-                             semantic=semantic, info=info)
+                             semantic=semantic, info=info,
+                             on_status=on_status, on_delta=on_delta)
     append_log(project, f"query ({mode})", question[:120])
     usage_json = json.dumps(r["usage"], ensure_ascii=False) if r.get("usage") else ""
     cid = db.execute(

@@ -318,20 +318,26 @@ def answer(
     include_notes: bool = False,
     semantic: bool = False,
     info: dict | None = None,
+    on_status=None,
+    on_delta=None,
 ) -> dict:
     """mode: 'papers' (passages from PDFs), 'wiki' (wiki pages), 'both'."""
     from . import wiki
+    status_cb = on_status or (lambda _stage, _msg: None)
     sources, ctx = [], []
     usages: list[dict[str, int] | None] = []
     retrieval_q = question
     if history:
         retrieval_q = f"{history[-1]['question']} {question}"
 
+    if mode in ("papers", "both") and assisted:
+        status_cb("expanding", "Expanding search query…")
+        exp_meta: dict = {}
+        retrieval_q = _expanded_query(retrieval_q, meta=exp_meta)
+        usages.append(exp_meta.get("usage"))
+
+    status_cb("searching", "Searching selected sources…")
     if mode in ("papers", "both"):
-        if assisted:
-            exp_meta: dict = {}
-            retrieval_q = _expanded_query(retrieval_q, meta=exp_meta)
-            usages.append(exp_meta.get("usage"))
         k = 8 if mode == "papers" else 6
         for h in search(project["id"], retrieval_q, paper_ids, k=k,
                         semantic_query=question if semantic else None, info=info):
@@ -401,6 +407,7 @@ def answer(
         "If evidence is insufficient, reply with exactly NO_EVIDENCE. "
         "Answer in the language of the question unless asked otherwise."
     )
+    status_cb("generating", f"Drafting answer from {len(sources)} source(s)…")
     ask_meta: dict = {"task_type": "ask"}
     text = llm.chat(
         [
@@ -409,6 +416,7 @@ def answer(
         ],
         temperature=0.2,
         meta=ask_meta,
+        on_delta=on_delta,
     )
     usages.append(ask_meta.get("usage"))
     merged_usage = llm.merge_usage(*usages)

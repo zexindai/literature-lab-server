@@ -128,6 +128,7 @@ def chat(
     timeout: float = 900,
     on_progress=None,
     meta: dict | None = None,
+    on_delta=None,
 ) -> str:
     """Run text generation when explicitly requested by the user."""
     provider = CFG.get("llm_provider", "openai")
@@ -142,6 +143,7 @@ def chat(
             model=(meta or {}).get("model"),
             timeout=timeout,
             on_progress=on_progress,
+            on_delta=on_delta,
         )
         if meta is not None:
             meta["request_id"] = res.request_id
@@ -158,7 +160,7 @@ def chat(
     payload = {
         "model": model_name,
         "messages": messages,
-        "stream": on_progress is not None,
+        "stream": on_progress is not None or on_delta is not None,
         "options": {"num_ctx": CFG["num_ctx"], "temperature": temperature},
     }
     if fmt is not None:
@@ -167,11 +169,11 @@ def chat(
         payload["think"] = CFG["think"]
     meta = meta if meta is not None else {}
     try:
-        content = _post(payload, timeout, on_progress, meta)
+        content = _post(payload, timeout, on_progress, meta, on_delta=on_delta)
     except LLMError as e:
         if "think" in payload and "think" in str(e).lower():
             payload.pop("think")
-            content = _post(payload, timeout, on_progress, meta)
+            content = _post(payload, timeout, on_progress, meta, on_delta=on_delta)
         else:
             audit_event(
                 task_type="chat",
@@ -191,7 +193,7 @@ def chat(
     return content
 
 
-def _post(payload: dict, timeout: float, on_progress, meta: dict) -> str:
+def _post(payload: dict, timeout: float, on_progress, meta: dict, *, on_delta=None) -> str:
     try:
         if not payload["stream"]:
             r = httpx.post(f"{CFG['ollama_url']}/api/chat", json=payload, timeout=timeout)
@@ -210,10 +212,14 @@ def _post(payload: dict, timeout: float, on_progress, meta: dict) -> str:
                 chunk = json.loads(line)
                 if chunk.get("error"):
                     raise LLMError("Ollama returned an error")
-                parts.append(chunk.get("message", {}).get("content", ""))
+                piece = chunk.get("message", {}).get("content", "")
+                parts.append(piece)
+                if piece and on_delta is not None:
+                    on_delta(piece)
                 if chunk.get("done"):
                     meta["done_reason"] = chunk.get("done_reason")
-                on_progress(sum(len(x) for x in parts))
+                if on_progress is not None:
+                    on_progress(sum(len(x) for x in parts))
         return "".join(parts)
     except httpx.ConnectError as e:
         raise LLMError("Cannot reach Ollama. Is it running? (ollama serve)") from e

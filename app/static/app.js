@@ -763,18 +763,22 @@ function formatUsage(u) {
   return parts.join(" · ");
 }
 
-function chatHtml(c) {
+function chatAnswerBodyHtml(c) {
   const cits = (c.citations || []).filter((x) => x.used);
   const list = cits.map((x) => `<button class="cite" data-chat="${c.id}" data-n="${x.n}">${x.n}</button> ${esc(x.label)}`).join("<br>");
   const modeLabel = { papers: "papers", wiki: "wiki", both: "papers + wiki" }[c.mode] || c.mode;
   const usageText = formatUsage(c.usage);
-  return `<div class="q">${esc(c.question)}</div>
-    <div class="a" data-id="${c.id}">${c.html}
+  return `${c.html}
       ${list ? `<details class="refs"><summary>${cits.length} source${cits.length === 1 ? "" : "s"} cited</summary>${list}</details>` : ""}
       <div class="sources"><span class="muted">from ${modeLabel}</span>${usageText ? `<span class="usage-pill" title="Reported token usage">${esc(usageText)}</span>` : ""}<span class="grow"></span>
         <button class="btn small-btn to-note" data-id="${c.id}">Save as note</button>
         ${c.saved_path ? `<span>In wiki: <a class="wikilink" data-page="${esc(c.saved_path)}">${esc(c.saved_path)}</a></span>`
-                       : `<button class="btn small-btn save-chat" data-id="${c.id}">Save to wiki</button>`}</div></div>`;
+                       : `<button class="btn small-btn save-chat" data-id="${c.id}">Save to wiki</button>`}</div>`;
+}
+
+function chatHtml(c) {
+  return `<div class="q">${esc(c.question)}</div>
+    <div class="a" data-id="${c.id}">${chatAnswerBodyHtml(c)}</div>`;
 }
 async function loadChats() {
   renderSources();
@@ -854,23 +858,100 @@ $("#ask-form").onsubmit = async (e) => {
   const ids = chatMode === "wiki" ? null : selectedIds();
   if (chatMode !== "wiki" && !ids.length) return toast("Choose at least one paper first (Choose papers…)");
   const btn = $("#ask-btn"); btn.disabled = true; btn.innerHTML = "<span class='spin' aria-hidden='true'>◌</span>"; btn.setAttribute("aria-label", "Thinking…");
-  if ($("#chat-log .chat-empty")) $("#chat-log").innerHTML = "";
+  const log = $("#chat-log");
+  if ($("#chat-log .chat-empty")) log.innerHTML = "";
   $("#suggest").innerHTML = "";
   const where = chatMode === "wiki" ? "the wiki" : chatMode === "both" ? "the papers and the wiki" : "the papers";
-  $("#chat-log").insertAdjacentHTML("beforeend", `<div class="q">${esc(q)}</div><div class="a pending-a"><p class="muted"><span class="spin">◌</span> AI is reading ${where}…</p></div>`);
-  $("#chat-log").lastElementChild.scrollIntoView({ block: "end" });
+  log.insertAdjacentHTML(
+    "beforeend",
+    `<div class="q">${esc(q)}</div><div class="a streaming-a"><div class="stream-status muted small"><span class="spin">◌</span> Reading ${where}…</div><div class="stream-text" hidden></div></div>`,
+  );
+  const answerEl = log.lastElementChild;
+  const statusEl = answerEl.querySelector(".stream-status");
+  const streamTextEl = answerEl.querySelector(".stream-text");
+  const mainEl = $("#main");
+  const scrollIfNearBottom = () => {
+    if (mainEl && mainEl.scrollHeight - mainEl.scrollTop - mainEl.clientHeight < 160) {
+      mainEl.scrollTop = mainEl.scrollHeight;
+    }
+  };
+  answerEl.scrollIntoView({ block: "end" });
   $("#ask-input").value = "";
+
+  let streamBuf = "";
+  let sawTerminal = false;
   try {
     const assisted = !!ids && !$("#expand-option").hidden && $("#ask-assisted").checked;
     const include_notes = !!ids && $("#ask-notes").checked;
     const semantic = !!ids && !$("#semantic-option").hidden && $("#ask-semantic").checked;
-    const result = await api(`/api/projects/${currentProject.id}/ask`, { method: "POST", body: {
-      question: q, mode: chatMode, paper_ids: ids, assisted, include_notes, semantic
-    } });
-    if (result.retrieval?.warning) toast(result.retrieval.warning, 7000);
-    await loadChats();
+    const resp = await fetch(`/api/projects/${currentProject.id}/ask/stream`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: q, mode: chatMode, paper_ids: ids, assisted, include_notes, semantic }),
+    });
+    if (!resp.ok) {
+      let msg = await resp.text();
+      try {
+        const j = JSON.parse(msg);
+        msg = j.detail || msg;
+      } catch {}
+      throw new Error(msg || `HTTP ${resp.status}`);
+    }
+    if (!resp.body) throw new Error("Streaming response unavailable.");
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      let idx;
+      while ((idx = buf.indexOf("\n\n")) !== -1) {
+        const block = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        let ev = "message";
+        const dataLines = [];
+        for (const line of block.split("\n")) {
+          if (line.startsWith("event:")) ev = line.slice(6).trim();
+          else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+        }
+        if (!dataLines.length) continue;
+        const payload = JSON.parse(dataLines.join("\n"));
+        if (ev === "status" && streamTextEl.hidden) {
+          statusEl.innerHTML = `<span class="spin">◌</span> ${esc(payload.message || "Working…")}`;
+        } else if (ev === "delta") {
+          statusEl.hidden = true;
+          streamTextEl.hidden = false;
+          streamBuf += payload.text || "";
+          streamTextEl.textContent = streamBuf;
+          scrollIfNearBottom();
+        } else if (ev === "done") {
+          sawTerminal = true;
+          if (payload.retrieval?.warning) toast(payload.retrieval.warning, 7000);
+          chatRows.push(payload);
+          answerEl.classList.remove("streaming-a");
+          answerEl.dataset.id = payload.id;
+          answerEl.innerHTML = chatAnswerBodyHtml(payload);
+          bindChat();
+          poll();
+          scrollIfNearBottom();
+        } else if (ev === "error") {
+          sawTerminal = true;
+          answerEl.classList.remove("streaming-a");
+          const partialNote = payload.partial_received ? " (Partial output discarded; not saved.)" : "";
+          answerEl.innerHTML = `<p class="error">${esc(payload.detail || "Request failed.")}${partialNote}</p>`;
+          poll();
+        }
+      }
+    }
+    if (!sawTerminal) {
+      answerEl.classList.remove("streaming-a");
+      answerEl.innerHTML = `<p class="error">Connection closed before completion. The answer was not saved.</p>`;
+    }
   } catch (err) {
-    if ($(".pending-a")) $(".pending-a").innerHTML = `<p class="error">${esc(err.message)}</p>`;
+    answerEl.classList.remove("streaming-a");
+    answerEl.innerHTML = `<p class="error">${esc(err.message)}</p>`;
   } finally { btn.disabled = false; btn.innerHTML = ASK_SEND_ICON; btn.setAttribute("aria-label", "Ask"); }
 };
 $("#ask-input").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#ask-form").requestSubmit(); } };
