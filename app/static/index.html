@@ -157,27 +157,36 @@
     <div class="tab-body" id="tab-ask" hidden>
       <section class="ask-col">
         <div class="ask-head">
-          <label class="ask-from">Answer from
-            <span class="seg" id="mode-seg">
-              <button data-mode="papers" class="on" title="Answer from passages in the PDFs">PDFs</button>
-              <button data-mode="wiki" title="Answer from the wiki pages">Wiki</button>
-              <button data-mode="both" title="Use both">PDFs + wiki</button>
-            </span></label>
           <span id="chat-scope" class="muted small"></span><span class="grow"></span>
           <button class="btn small-btn" id="chat-clear">Clear thread</button>
         </div>
         <div id="chat-log"></div>
         <div id="suggest" class="suggest"></div>
-        <div id="ask-options" class="muted small">
-          <label id="semantic-option" hidden><input type="checkbox" id="ask-semantic" checked> Hybrid search (uses embedding endpoint)</label>
-          <label id="expand-option" hidden><input type="checkbox" id="ask-assisted"> <span id="expand-option-text">Expand PDF search with AI (+1 request)</span></label>
-          <label><input type="checkbox" id="ask-notes"> Include notes marked as sources</label>
+        <div class="composer-dock">
+          <form id="ask-form" class="composer">
+            <textarea id="ask-input" rows="2" placeholder="Ask a question about your papers, e.g. 'How do these papers measure their main outcome?'"></textarea>
+            <div class="composer-bar">
+              <div class="composer-controls">
+                <span class="seg composer-seg" id="mode-seg" role="group" aria-label="Answer source">
+                  <button type="button" data-mode="papers" class="on" title="Answer from passages in the PDFs">PDFs</button>
+                  <button type="button" data-mode="wiki" title="Answer from the wiki pages">Wiki</button>
+                  <button type="button" data-mode="both" title="Use both PDFs and wiki">Both</button>
+                </span>
+                <div id="ask-options" class="composer-options">
+                  <label id="semantic-option" class="composer-pill" title="Hybrid search (uses embedding endpoint)" hidden><input type="checkbox" id="ask-semantic" checked><span>Hybrid</span></label>
+                  <label id="expand-option" class="composer-pill" title="Expand PDF search with AI (+1 request)" hidden><input type="checkbox" id="ask-assisted"><span id="expand-option-text">AI expand (+1)</span></label>
+                  <label class="composer-pill" title="Include notes marked as sources"><input type="checkbox" id="ask-notes"><span>Notes</span></label>
+                </div>
+              </div>
+              <button type="submit" class="btn primary composer-send" id="ask-btn" title="Send (Enter)" aria-label="Ask">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M8 13V3"/><path d="M3.5 7.5 8 3l4.5 4.5"/>
+                </svg>
+              </button>
+            </div>
+          </form>
+          <p id="ask-notice" class="composer-footnote"></p>
         </div>
-        <p id="ask-notice" class="small muted"></p>
-        <form id="ask-form">
-          <textarea id="ask-input" rows="2" placeholder="Ask a question about your papers, e.g. 'How do these papers measure their main outcome?'"></textarea>
-          <button class="btn primary" id="ask-btn">Ask</button>
-        </form>
       </section>
       <div id="cite-pop" class="cite-pop" hidden></div>
     </div>
@@ -402,6 +411,18 @@
     <select id="pd-select" hidden></select>
     <label class="small muted" id="pd-check-wrap" hidden><input type="checkbox" id="pd-check" checked> <span id="pd-check-label"></span></label>
     <div class="dialog-actions"><span class="grow"></span><button value="cancel" class="btn">Cancel</button><button value="ok" class="btn primary" id="pd-ok">OK</button></div>
+  </form>
+</dialog>
+
+<dialog id="confirm-dialog" class="confirm-dialog">
+  <form method="dialog">
+    <h2 id="cf-title">Confirm</h2>
+    <p id="cf-text" class="muted"></p>
+    <div class="dialog-actions">
+      <span class="grow"></span>
+      <button value="cancel" class="btn" id="cf-cancel">Cancel</button>
+      <button value="ok" class="btn primary" id="cf-ok">Confirm</button>
+    </div>
   </form>
 </dialog>
 

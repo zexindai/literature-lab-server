@@ -77,7 +77,12 @@ $("#project-dialog").addEventListener("close", async () => {
 });
 $("#pf-delete").onclick = async () => {
   const d = $("#project-dialog");
-  if (!confirm(`Delete project "${d._project.name}"? Its folder is moved to the trash folder inside your data folder.`)) return;
+  if (!(await confirmDialog({
+    title: "Delete project?",
+    text: `Delete project "${d._project.name}"? Its folder is moved to the trash folder inside your data folder.`,
+    ok: "Delete project",
+    danger: true,
+  }))) return;
   await api(`/api/projects/${d._project.id}`, { method: "DELETE" });
   d.close(); currentProject = null; await loadProjects();
 };
@@ -139,7 +144,11 @@ function renderVectors() {
 async function queueVectors(paper) {
   const projectId = currentProject.id;
   const scope = paper ? "this paper" : "all papers in this project";
-  if (!confirm(`Send titles and missing passages from ${scope} to your configured /v1/embeddings endpoint for semantic indexing?`)) return;
+  if (!(await confirmDialog({
+    title: "Build semantic index?",
+    text: `Send titles and missing passages from ${scope} to your configured /v1/embeddings endpoint for semantic indexing?`,
+    ok: "Start indexing",
+  }))) return;
   const query = paper ? `?paper_id=${paper.id}` : "";
   const r = await api(`/api/projects/${projectId}/vectors${query}`, { method: "POST" });
   toast(`${r.queued} paper(s) queued for semantic indexing.`);
@@ -372,7 +381,12 @@ function renderDrawer() {
     document.querySelectorAll("#mode-seg button").forEach((b) => b.classList.toggle("on", b.dataset.mode === "papers")); showTab("ask"); };
   if ($("#d-wiki")) $("#d-wiki").onclick = () => { currentPage = "sources/" + p.citekey; showTab("wiki"); };
   $("#d-delete").onclick = async () => {
-    if (!confirm("Remove this paper from the project? The PDF and its wiki page are moved to the trash folder.")) return;
+    if (!(await confirmDialog({
+      title: "Remove paper?",
+      text: "Remove this paper from the project? The PDF and its wiki page are moved to the trash folder.",
+      ok: "Remove",
+      danger: true,
+    }))) return;
     await api(`/api/papers/${p.id}`, { method: "DELETE" }); closeDrawer(); loadPapers();
   };
 }
@@ -524,6 +538,21 @@ function ask(opts) {
     d.showModal(); if (!opts.options || opts.input) $("#pd-input").focus();
   });
 }
+function confirmDialog({ title = "Confirm", text = "", ok = "Confirm", cancel = "Cancel", danger = false }) {
+  return new Promise((resolve) => {
+    const d = $("#confirm-dialog");
+    $("#cf-title").textContent = title;
+    $("#cf-text").textContent = text;
+    $("#cf-cancel").textContent = cancel;
+    const okBtn = $("#cf-ok");
+    okBtn.textContent = ok;
+    okBtn.className = "btn " + (danger ? "danger" : "primary");
+    d.returnValue = "";
+    d.addEventListener("close", () => resolve(d.returnValue === "ok"), { once: true });
+    d.showModal();
+    (danger ? $("#cf-cancel") : okBtn).focus();
+  });
+}
 $("#pg-rename").onclick = async () => {
   const r = await ask({ title: "Rename page", value: pageMeta.title || "", ok: "Rename", text: "Links from other pages are updated automatically." });
   if (!r || !r.value) return;
@@ -579,10 +608,15 @@ function renderTypes() {
     row.querySelector(".wt-instr").oninput = (e) => (t.instruction = e.target.value);
     row.querySelector(".wt-secs").oninput = (e) => (t.sections = e.target.value.split("\n").map((s) => s.trim()).filter(Boolean));
     row.querySelector(".wt-up").onclick = () => { if (i) { [wsTypes[i - 1], wsTypes[i]] = [wsTypes[i], wsTypes[i - 1]]; renderTypes(); } };
-    row.querySelector(".wt-del").onclick = () => {
+    row.querySelector(".wt-del").onclick = async () => {
       if (wsTypes.length === 1) return toast("Keep at least one page type; you can switch it off instead.");
       const n = wikiPages.filter((p) => p.folder === t.key).length;
-      if (n && !confirm(`Remove "${t.title}"? Its ${n} existing page(s) stay in the wiki, but AI stops updating them.`)) return;
+      if (n && !(await confirmDialog({
+        title: `Remove "${t.title}"?`,
+        text: `Its ${n} existing page(s) stay in the wiki, but AI stops updating them.`,
+        ok: "Remove",
+        danger: true,
+      }))) return;
       wsTypes.splice(i, 1); renderTypes(); renderTemplateSelect();
     };
   });
@@ -773,13 +807,14 @@ function showCite(e, b) {
 }
 document.addEventListener("click", (e) => { if (!e.target.closest("#cite-pop") && !e.target.closest(".cite")) $("#cite-pop").hidden = true; });
 
+const ASK_SEND_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3"/><path d="M3.5 7.5 8 3l4.5 4.5"/></svg>';
 $("#ask-form").onsubmit = async (e) => {
   e.preventDefault();
   if ($("#ask-btn").disabled) return;
   const q = $("#ask-input").value.trim(); if (!q) return;
   const ids = chatMode === "wiki" ? null : selectedIds();
   if (chatMode !== "wiki" && !ids.length) return toast("Choose at least one paper first (Choose papers…)");
-  const btn = $("#ask-btn"); btn.disabled = true; btn.innerHTML = "<span class='spin'>◌</span> Thinking";
+  const btn = $("#ask-btn"); btn.disabled = true; btn.innerHTML = "<span class='spin' aria-hidden='true'>◌</span>"; btn.setAttribute("aria-label", "Thinking…");
   if ($("#chat-log .chat-empty")) $("#chat-log").innerHTML = "";
   $("#suggest").innerHTML = "";
   const where = chatMode === "wiki" ? "the wiki" : chatMode === "both" ? "the papers and the wiki" : "the papers";
@@ -797,12 +832,17 @@ $("#ask-form").onsubmit = async (e) => {
     await loadChats();
   } catch (err) {
     if ($(".pending-a")) $(".pending-a").innerHTML = `<p class="error">${esc(err.message)}</p>`;
-  } finally { btn.disabled = false; btn.textContent = "Ask"; }
+  } finally { btn.disabled = false; btn.innerHTML = ASK_SEND_ICON; btn.setAttribute("aria-label", "Ask"); }
 };
 $("#ask-input").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#ask-form").requestSubmit(); } };
 $("#chat-clear").onclick = async () => {
   if (!chatRows.length) return;
-  if (!confirm("Start a new conversation? The current questions and answers are removed (saved notes and wiki pages stay).")) return;
+  if (!(await confirmDialog({
+    title: "Clear conversation?",
+    text: "Start a new conversation? The current questions and answers are removed (saved notes and wiki pages stay).",
+    ok: "Clear thread",
+    danger: true,
+  }))) return;
   await api(`/api/projects/${currentProject.id}/chats`, { method: "DELETE" }); loadChats();
 };
 
@@ -924,7 +964,12 @@ $("#pl-record").onclick = async () => {
   } catch (e) { toast(e.message, 6000); }
 };
 $("#pl-delete").onclick = async () => {
-  if (!confirm("Delete this podcast, its script and its audio?")) return;
+  if (!(await confirmDialog({
+    title: "Delete podcast episode?",
+    text: "Delete this podcast, its script and its audio?",
+    ok: "Delete",
+    danger: true,
+  }))) return;
   try { await api(`/api/projects/${currentProject.id}/podcasts/${openPod.id}`, { method: "DELETE" }); $("#player-dialog").close(); loadPodcasts(); }
   catch (e) { toast(e.message, 6000); }
 };
@@ -960,7 +1005,12 @@ $("#note-dialog").addEventListener("close", async () => {
   toast("Note saved"); loadNotes();
 });
 $("#nt-delete").onclick = async () => {
-  if (!confirm("Delete this note?")) return;
+  if (!(await confirmDialog({
+    title: "Delete note?",
+    text: "Delete this note?",
+    ok: "Delete",
+    danger: true,
+  }))) return;
   await api(`/api/notes/${openNoteId}`, { method: "DELETE" }); openNoteId = null; $("#note-dialog").close(); loadNotes();
 };
 $("#nt-wiki").onclick = async () => {
@@ -1277,7 +1327,7 @@ async function poll() {
       $("#sub-open-btn").textContent = "OpenAI model & status…";
       $("#search-assisted").textContent = "AI search & rank";
       $("#search-notice-text").textContent = "Your selected OpenAI model expands the query and ranks up to 16 local passages (up to two API requests).";
-      $("#expand-option-text").textContent = "Expand PDF search with AI (+1 request)";
+      $("#expand-option-text").textContent = "AI expand (+1)";
       $("#ask-notice").textContent = `Ask sends your question, relevant excerpts and recent context to your OpenAI API endpoint via ${s.model || "your selected model"}.`;
     } else {
       $("#sub-open-btn").textContent = "Model & status…";

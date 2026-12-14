@@ -661,8 +661,6 @@ select.status { padding: 4px 8px; font-size: 13px; border-radius: 8px; }
 }
 #semantic-tools label { display: flex; gap: 6px; align-items: center; font-weight: 500; color: var(--ink-secondary); }
 #semantic-tools span:last-child { flex-basis: 100%; }
-#ask-options { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 10px 0 4px; }
-#ask-options label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .passage-results {
   background: var(--panel);
   border: 1px solid var(--line);
@@ -881,29 +879,37 @@ select.status { padding: 4px 8px; font-size: 13px; border-radius: 8px; }
 }
 .a .sources a { color: var(--accent); cursor: pointer; text-decoration: none; }
 .a .sources a:hover { text-decoration: underline; }
-#ask-form {
+.composer-dock {
   position: sticky;
-  bottom: 16px;
+  bottom: 0;
+  padding: 14px 0 8px;
+  background: linear-gradient(to bottom, transparent, var(--bg) 26%);
+  margin-top: 8px;
+  z-index: 4;
+}
+#ask-form.composer {
+  position: static;
   display: flex;
-  align-items: flex-end;
-  gap: 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
   background: var(--panel);
   border: 1px solid var(--line-strong);
   border-radius: 20px;
-  padding: 10px 12px 10px 16px;
+  padding: 12px 14px 10px 16px;
   box-shadow: var(--shadow-md);
-  margin-top: 12px;
+  margin-top: 0;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
-#ask-form:focus-within {
+#ask-form.composer:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-md);
 }
 #ask-input {
-  flex: 1;
+  width: 100%;
   border: none;
   background: transparent;
-  padding: 4px 0;
+  padding: 2px 0;
   resize: none;
   min-height: 44px;
   max-height: 220px;
@@ -916,10 +922,85 @@ select.status { padding: 4px 8px; font-size: 13px; border-radius: 8px; }
   border: none;
   box-shadow: none;
 }
-#ask-btn {
-  border-radius: 12px;
-  padding: 8px 16px;
+.composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+.composer-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.composer-seg {
+  margin: 0;
+  border-radius: 9px;
+}
+.composer-seg button {
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+.composer-options {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 0;
+}
+.composer-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-subtle);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+.composer-pill input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  width: 0;
+  height: 0;
+}
+.composer-pill:hover {
+  border-color: var(--muted);
+  color: var(--ink);
+}
+.composer-pill:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.composer-pill:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.composer-send {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 10px;
   flex-shrink: 0;
+}
+.composer-footnote {
+  margin: 8px 0 0;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.4;
 }
 
 /* dialogs & toast */
@@ -933,6 +1014,8 @@ dialog {
   box-shadow: var(--shadow-lg);
 }
 #schema-dialog { width: min(820px, 94vw); }
+.confirm-dialog { width: min(440px, 92vw); }
+#cf-text { margin: 0; line-height: 1.55; font-size: 14px; }
 dialog h2 { margin-top: 0; font-size: 21px; }
 dialog form { display: flex; flex-direction: column; gap: 12px; }
 #schema-text { font-family: var(--font-mono); font-size: 13px; }
