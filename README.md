@@ -8,12 +8,13 @@ This repository retains the FastAPI backend, SQLite (FTS5), PyMuPDF page-aware P
 
 ## Features
 
-- **Standard OpenAI API client**: Connects over standard HTTP(S) (`GET /v1/models`, `POST /v1/responses` with automatic pre-stream fallback to `POST /v1/chat/completions`, plus per-request token usage normalization and persistence). Optional local `ollama` mode is also supported via `LITERATURE_LAB_LLM_PROVIDER=ollama`.
+- **Standard OpenAI API client**: Connects over standard HTTP(S) (`GET /v1/models`, `POST /v1/responses` with automatic pre-stream fallback to `POST /v1/chat/completions`, optional `/v1/responses` built-in `web_search` tool via the default-off `Web` pill in Ask, plus per-request token usage normalization and persistence). Optional local `ollama` mode is also supported via `LITERATURE_LAB_LLM_PROVIDER=ollama`.
 - **Local-first library & metadata**: Project CRUD (soft-delete to `trash`), PDF deduplication, local metadata inspection with optional Crossref lookup (`auto_ingest=false`, `allow_llm_metadata_extract=false`—missing DOIs never silently send paper text to an LLM).
 - **Page-grounded search**: SQLite FTS5 + CJK/phrase substring fallback with per-paper filtering, exact PDF page links, and manual reindexing.
 - **Offline-safe defaults**: Opening projects, browsing papers, reindexing, loading `GET /api/projects/{id}/suggestions`, and offline structure checks (`use_llm=false`) never emit external model calls when unconfigured.
-- **Resumable Wiki & cited Q&A**: Schema-validated Markdown Wiki generation with long-paper segmentation, page-citation verification, SQLite step checkpoints for resuming rate-limited or interrupted jobs, and optional concept/overview batch updates.
+- **Resumable Wiki & cited Q&A**: Schema-validated Markdown Wiki generation with long-paper segmentation, page-citation verification, real-time SSE streaming Ask answers (`POST /api/projects/{id}/ask/stream`) with sanitized `http`/`https` web source citations, SQLite step checkpoints for resuming rate-limited or interrupted jobs, and optional concept/overview batch updates.
 - **Model status, usage & safety**: In-app **OpenAI model & status…** dialog for listing `/v1/models` (filtering out embedding models) or entering custom model IDs, streaming synthetic probes (`POST /api/llm/test-stream`), pause/resume handling on rate/usage limits (`POST /api/llm/resume`), per-request token tracking (`GET /api/llm/usage`), and `result_unknown` protection on midstream drops.
+- **Modern editorial Web UI**: Warm light/dark theme with responsive collapsible sidebar, unified Ask composer, custom confirmation dialogs, and a resizable split preview pane for jumping directly to cited PDF pages and Wiki articles.
 - **Server hardening & proxy boundary**: Container runs with a read-only root filesystem, non-root `10002:10002`, dropped Linux capabilities, and loopback-only binding (`127.0.0.1:8765`), fronted by an HTTPS + bcrypt Basic Auth Nginx template that strips `Authorization` before forwarding.
 
 ## Architecture
@@ -42,11 +43,11 @@ flowchart LR
 
 | Upstream Module | Adaptation |
 |---|---|
-| [app/llm.py](https://github.com/DriesFaems/literature_lab/blob/main/app/llm.py) (with `app/openai_client.py`, `app/errors.py`) | Keeps `chat`, `chat_json`, and `chat_page` contracts; routes remote generation to the Standard OpenAI client with sanitized error mapping and audit logging, cleanly separated from retrieval health |
+| [app/llm.py](https://github.com/DriesFaems/literature_lab/blob/main/app/llm.py) (with `app/openai_client.py`, `app/errors.py`) | Keeps `chat`, `chat_json`, and `chat_page` contracts; adds SSE streaming (`chat_stream`) and optional `/v1/responses` `web_search` tool calls with URL citation extraction; routes remote generation to the Standard OpenAI client with sanitized error mapping and audit logging, cleanly separated from retrieval health |
 | [app/metadata.py](https://github.com/DriesFaems/literature_lab/blob/main/app/metadata.py) | Preserves local PDF metadata inspection and optional Crossref lookup; missing DOIs wait for manual review instead of auto-sending leading PDF pages to an LLM |
 | [app/retrieval.py](https://github.com/DriesFaems/literature_lab/blob/main/app/retrieval.py) (with `app/embeddings.py`) | Keeps SQLite FTS5 and substring fallback; adds optional remote `/v1/embeddings` indexing and RRF fusion; validates Q&A citation bounds and isolates chat history by selected scope |
 | [app/worker.py](https://github.com/DriesFaems/literature_lab/blob/main/app/worker.py) & [app/wiki.py](https://github.com/DriesFaems/literature_lab/blob/main/app/wiki.py) (with `app/steps.py`) | Defaults to `auto_ingest=false` and adds `vector_q`; Wiki builds are user-initiated, segment long PDFs, checkpoint per-step SHA-256 input digests, and make concept/overview updates optional |
-| [app/static/app.js](https://github.com/DriesFaems/literature_lab/blob/main/app/static/app.js) | Converts suggestion pills to click-triggered; shows OpenAI endpoint status, hybrid toggles, per-request token usage, pause notices, and resume controls |
+| [app/static/app.js](https://github.com/DriesFaems/literature_lab/blob/main/app/static/app.js) (with `index.html`, `style.css`) | Warm editorial light/dark UI redesign with responsive drawer sidebar, unified Ask composer supporting real-time SSE streaming and a default-off `Web` toggle, resizable PDF/Wiki split preview pane, custom confirmation dialogs, click-triggered suggestions, and OpenAI status, usage, pause, and resume controls |
 
 ## Why Gemini Embeddings?
 
@@ -64,8 +65,9 @@ Literature Lab decouples **semantic vector indexing** (`/v1/embeddings`) from **
 | `Papers → Search pages` | Current project's extracted PDF pages via local SQLite FTS5 & substring index | None (100% local) |
 | `Papers → Hybrid search` | Combines local keyword hits with remote semantic vectors (requires semantic index) | Queries `/v1/embeddings` only; zero generation tokens |
 | `Papers → AI search & rank` | Expands query in Chinese/English, fetches local candidates, and ranks up to 16 excerpts | Up to 2 generation requests (also queries `/v1/embeddings` if enabled) |
-| `Ask → Hybrid search (uses embedding endpoint)` | Adds semantic retrieval over selected papers before generating the cited answer | `/v1/embeddings` + 1 generation request |
-| `Ask → Expand PDF search with AI (+1 request)` | Expands keywords across selected PDFs before cited Q&A (notes require opting into `Include notes marked as sources`; Wiki mode uses project Wiki pages) | +1 generation request on top of the Q&A turn |
+| `Ask → Hybrid` | Adds semantic retrieval via `/v1/embeddings` over selected papers before generating the cited answer | `/v1/embeddings` + 1 generation request |
+| `Ask → AI expand (+1)` | Expands keywords across selected PDFs before cited Q&A (`Notes` pill adds source notes; Wiki mode uses project Wiki pages) | +1 generation request on top of the Q&A turn |
+| `Ask → Web` | Enables the `/v1/responses` built-in `web_search` tool alongside selected local sources (or standalone web Q&A when no local papers are selected) | 1 `/v1/responses` generation request with server-side web search (default off) |
 
 Semantic indexing and AI query expansion are optional. Retrieval-augmented answers still depend on matched local excerpts and link directly back to PDF page numbers for human verification.
 
