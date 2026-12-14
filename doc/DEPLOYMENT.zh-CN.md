@@ -6,7 +6,7 @@ Literature Lab 容器仅监听宿主机回环地址 `127.0.0.1:8765`，不直接
 
 ## 1. 准备环境变量并启动容器
 
-1. 复制环境模板，按需填写标准 OpenAI 接口（或 `llm-bridge` 等兼容网关）配置：
+1. 复制环境模板，按需填写标准 OpenAI API 端点配置（接入 OpenAI/ChatGPT 订阅请指向 `llm-bridge`）：
 
 ```sh
 cp .env.example .env
@@ -72,12 +72,12 @@ sudo nginx -t && sudo systemctl reload nginx
 
 ## 4. 接入标准 OpenAI API / `llm-bridge` 网关
 
-Literature Lab 通过标准 OpenAI 接口接入外部生成与向量模型：
+Literature Lab 仅实现标准 OpenAI API 客户端，**不直接对接 OpenAI 官方接口或 OpenAI/ChatGPT 订阅**。将 `OPENAI_BASE_URL` 指向任意标准 OpenAI API 端点即可；如需接入 OpenAI/ChatGPT 订阅（以及可选的 Gemini 向量），请指向独立部署的 **`llm-bridge`** 网关：
 
 | 环境变量 | 说明 |
 |---|---|
 | `LITERATURE_LAB_LLM_PROVIDER` | 默认 `openai` |
-| `OPENAI_BASE_URL` | API 基础地址（例如 `https://api.openai.com/v1` 或 `http://<bridge-host>:4000/v1`） |
+| `OPENAI_BASE_URL` | 标准 OpenAI API 基础地址（例如 `http://<llm-bridge-host>:4000/v1`） |
 | `OPENAI_API_KEY` | 客户端 Bearer 密钥（仅保存在私有 `.env`，勿写入镜像或版本库） |
 | `OPENAI_MODEL` | 默认模型 ID（可选；也可以在界面 **OpenAI model & status…** 中选择并持久化） |
 | `OPENAI_EMBEDDING_BASE_URL` | 可选：向量接口专用基础地址（省略时回退复用 `OPENAI_BASE_URL`） |

@@ -4,7 +4,7 @@
 
 **定位**　个人自托管学术文献管理与 Markdown Wiki 服务
 
-以 [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab) 为基础，保留 FastAPI、SQLite、PDF 解析、页码检索和 Markdown Wiki。上传和整理文献默认在本地完成。需要文本生成或语义向量时，应用通过**标准 OpenAI HTTP API**（`/v1/models`、`/v1/responses` 与 `/v1/chat/completions` 回退，以及可选 `/v1/embeddings`）连接 OpenAI 官方服务、`llm-bridge` 或其他兼容端点，同时保留可选的本地 Ollama 模式。
+以 [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab) 为基础，保留 FastAPI、SQLite、PDF 解析、页码检索和 Markdown Wiki。上传和整理文献默认在本地完成。Literature Lab 不直接对接 OpenAI 官方接口或 OpenAI/ChatGPT 订阅；需要文本生成或语义向量时，应用仅通过**标准 OpenAI HTTP API**（`/v1/models`、`/v1/responses` 与 `/v1/chat/completions` 回退，以及可选 `/v1/embeddings`）连接用户配置的端点（接入 OpenAI/ChatGPT 订阅时需通过独立的 **`llm-bridge`** 网关中转），同时保留可选的本地 Ollama 模式。
 
 ## 1. 系统边界
 
@@ -25,7 +25,7 @@ flowchart LR
     J <-->|"检查点、引用与用量"| D
     J -->|"校验通过后写入"| W["Markdown Wiki"]
     J <--> A["OpenAI 客户端 · app/openai_client.py"]
-    A <-->|"HTTP/HTTPS /v1/responses 或 /chat/completions"| G["OpenAI API / llm-bridge"]
+    A <-->|"HTTP/HTTPS /v1/responses 或 /chat/completions"| G["标准 OpenAI 接口端点（如 llm-bridge）"]
 ```
 
 - **浏览器**只访问 Literature Lab 应用本身，不直接接触上游 API 密钥。应用不内置多用户账号体系，也不在前端做密码校验；进程仅绑定宿主机回环地址 `127.0.0.1:8765`，对外统一由宿主机 HTTPS 反向代理完成认证（例如 Nginx `auth_basic` + bcrypt 密码文件），并剥离透传的 `Authorization` 请求头；禁止未认证直接暴露后端端口。

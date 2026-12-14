@@ -3,7 +3,7 @@
   "host": "127.0.0.1",
   "port": 8765,
   "llm_provider": "openai",
-  "openai_base_url": "https://api.openai.com/v1",
+  "openai_base_url": "",
   "openai_model": "",
   "ollama_url": "http://127.0.0.1:11434",
   "ollama_model": "gemma4:26b",

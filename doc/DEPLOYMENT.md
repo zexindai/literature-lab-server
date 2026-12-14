@@ -6,7 +6,7 @@ The Literature Lab container binds strictly to host loopback `127.0.0.1:8765` an
 
 ## 1. Environment Setup & Docker Compose
 
-1. Copy `.env.example` to `.env` and fill in your Standard OpenAI API (or `llm-bridge`) settings as needed:
+1. Copy `.env.example` to `.env` and configure your Standard OpenAI API endpoint (such as `llm-bridge` when connecting an OpenAI/ChatGPT subscription) as needed:
 
 ```sh
 cp .env.example .env
@@ -72,12 +72,12 @@ All uploaded PDFs, the SQLite database (`library.db`), and generated Markdown Wi
 
 ## 4. Standard OpenAI API / `llm-bridge` Setup
 
-Literature Lab connects to external text-generation and embedding models over Standard OpenAI endpoints:
+Literature Lab implements only a Standard OpenAI API client and does **not** directly integrate with the official OpenAI API or OpenAI/ChatGPT subscriptions. Configure `OPENAI_BASE_URL` to any Standard OpenAI API endpoint; to use an OpenAI/ChatGPT subscription (and optionally Gemini embeddings), point it at a self-hosted **`llm-bridge`** gateway:
 
 | Environment Variable | Description |
 |---|---|
 | `LITERATURE_LAB_LLM_PROVIDER` | Defaults to `openai` |
-| `OPENAI_BASE_URL` | Base API URL (e.g. `https://api.openai.com/v1` or `http://<bridge-host>:4000/v1`) |
+| `OPENAI_BASE_URL` | Standard OpenAI API base URL (e.g. `http://<llm-bridge-host>:4000/v1`) |
 | `OPENAI_API_KEY` | Bearer key stored solely in private `.env` (never committed or baked into images) |
 | `OPENAI_MODEL` | Optional default model ID (can also be picked or entered in **OpenAI model & status…**) |
 | `OPENAI_EMBEDDING_BASE_URL` | Optional dedicated base URL for embeddings (defaults to `OPENAI_BASE_URL` if unset) |

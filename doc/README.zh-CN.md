@@ -2,9 +2,9 @@
 
 [English](../README.md) | 简体中文
 
-基于 [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab)（MIT 协议，固定基线提交 `5bb5220`）改造的自托管服务器版学术文献管理与 Markdown Wiki 应用，保留 FastAPI、SQLite（FTS5）、PyMuPDF 按页解析与本地项目 Wiki，加固服务端安全边界，并通过**标准 OpenAI 接口**（`/v1/models`、`/v1/responses` 主链路与 `/v1/chat/completions` 回退，及可选 `/v1/embeddings`）接入模型服务。可直接对接 OpenAI 官方接口、`llm-bridge` 或其他标准 OpenAI 兼容网关，也支持不接外部接口离线管理文献与本地检索。
+基于 [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab)（MIT 协议，固定基线提交 `5bb5220`）改造的自托管服务器版学术文献管理与 Markdown Wiki 应用，保留 FastAPI、SQLite（FTS5）、PyMuPDF 按页解析与本地项目 Wiki，加固服务端安全边界，并仅实现通用的**标准 OpenAI API 客户端**（`/v1/models`、`/v1/responses` 主链路与 `/v1/chat/completions` 回退，以及可选 `/v1/embeddings`）。本项目**不直接对接 OpenAI 官方接口或 OpenAI/ChatGPT 订阅**，仅按标准 OpenAI API 协议请求用户配置的端点；如需接入 OpenAI/ChatGPT 订阅，需要通过外部 **`llm-bridge`** 网关中转。不配置外部接口时，也可完全离线管理文献与本地检索。
 
-> **仓库范围说明**：本仓库不包含外部推理服务或向量网关本身（如 `llm-bridge`、OpenAI 官方服务或 Ollama）。未配置外部接口时，PDF 管理、元数据查询/编辑与 SQLite 按页关键词检索依然可以完全离线运行。
+> **仓库范围说明**：本仓库仅提供标准 OpenAI API 客户端，不包含任何外部模型网关、OpenAI 订阅适配器或推理服务本身（如 `llm-bridge` 或 Ollama）。接入 OpenAI/ChatGPT 订阅需独立部署 `llm-bridge`。未配置外部接口时，PDF 管理、元数据查询/编辑与 SQLite 按页关键词检索依然可以完全离线运行。
 
 详细系统边界、接口契约与安全约束见 [ARCHITECTURE.zh-CN.md](ARCHITECTURE.zh-CN.md)。
 
@@ -20,9 +20,9 @@
 
 ## 为什么向量模型选择 Gemini？
 
-Literature Lab 将**语义向量索引**（`/v1/embeddings`）与 **文本生成**（`/v1/responses` / `/v1/chat/completions`）解耦，默认支持通过 OpenAI 兼容网关（如 `llm-bridge`）使用 Gemini 向量模型（`google/gemini-embedding-2`，同时支持 `text-embedding-3-small` / `text-embedding-3-large`），主要有四个原因：
+Literature Lab 将**语义向量索引**（`/v1/embeddings`）与 **文本生成**（`/v1/responses` / `/v1/chat/completions`）解耦，默认搭配标准 OpenAI API 网关（如 `llm-bridge`）使用 Gemini 向量模型（`google/gemini-embedding-2`，同时支持 `text-embedding-3-small` / `text-embedding-3-large`），主要有四个原因：
 
-1. **上游能力分离**：许多网关或响应模型端点只提供 `/v1/responses` 文本生成，而不提供 `/v1/embeddings`；独立 `OPENAI_EMBEDDING_*` 配置可以让生成和向量各自选用更合适的上游。
+1. **上游能力分离**：通过 `llm-bridge` 接入 OpenAI/ChatGPT 订阅时，文本生成链路仅暴露 `/v1/responses`，不包含 `/v1/embeddings` 向量能力；独立 `OPENAI_EMBEDDING_*` 配置可以让文本生成和语义向量分别指向各自最合适的后端。
 2. **适配轻量自托管服务器**：避免为了建语义索引而在宿主机常驻重型本地 Ollama 或 GPU 向量模型；不配置向量接口时，仍保留零外部依赖的 SQLite FTS5 本地关键词检索。
 3. **跨语言检索效果与限流隔离**：`google/gemini-embedding-2` 擅长跨语言学术检索（例如用中文问题检索英文论文段落），支持任务前缀格式与维度配置（如 `3072` 或 `1536` 维），将 Google 密钥隔离在网关服务端，且文本生成被限流暂停时，论文上传与向量化入库依然正常运行。
 4. **Google AI Pro 成本契合**：Google AI Pro 每月包含 **$10 / €8 赠金**，正好可用于 Google AI Studio，作为个人学术文献库的向量化方案成本极低。
@@ -45,7 +45,7 @@ Literature Lab 将**语义向量索引**（`/v1/embeddings`）与 **文本生成
 
 ### 1. Docker Compose
 
-复制配置模板并填写你的 OpenAI 或 `llm-bridge` 地址与密钥，即可启动加固容器：
+复制配置模板并填写你的标准 OpenAI API 端点地址与密钥（接入 OpenAI/ChatGPT 订阅时请指向 `llm-bridge`），即可启动加固容器：
 
 ```sh
 cp .env.example .env   # 填写 OPENAI_BASE_URL、OPENAI_API_KEY 及可选的 OPENAI_EMBEDDING_*
@@ -74,6 +74,6 @@ python3 -m venv .venv
 ## 文档导航与许可
 
 - [ARCHITECTURE.zh-CN.md](ARCHITECTURE.zh-CN.md)（[English](ARCHITECTURE.md)）— 系统架构、数据边界与隐私安全设计
-- [DEPLOYMENT.zh-CN.md](DEPLOYMENT.zh-CN.md)（[English](DEPLOYMENT.md)）— Docker 部署、Nginx HTTPS 反代、OpenAI 接口与可选 Ollama 配置
+- [DEPLOYMENT.zh-CN.md](DEPLOYMENT.zh-CN.md)（[English](DEPLOYMENT.md)）— Docker 部署、Nginx HTTPS 反代、标准 OpenAI API / `llm-bridge` 与可选 Ollama 配置
 - [README.md](../README.md) — English README
 - [LICENSE](../LICENSE) — MIT 协议（Copyright 2026 Dries Faems）

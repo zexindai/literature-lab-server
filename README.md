@@ -4,9 +4,9 @@ English | [简体中文](doc/README.zh-CN.md)
 
 A self-hosted, server-ready academic literature manager and Markdown Wiki adapted from [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab) (MIT License, pinned commit `5bb5220`).
 
-This repository retains the FastAPI backend, SQLite (FTS5), PyMuPDF page-aware PDF parser, and local project Markdown Wiki, while hardening the server boundary and connecting via **Standard OpenAI API endpoints** (`/v1/models`, `/v1/responses` with `/v1/chat/completions` fallback, and optional `/v1/embeddings`). Works out of the box with the official OpenAI API, gateways such as `llm-bridge`, or other OpenAI-compatible servers—and also runs offline for library management and keyword search.
+This repository retains the FastAPI backend, SQLite (FTS5), PyMuPDF page-aware PDF parser, and local project Markdown Wiki, while hardening the server boundary and implementing a generic **Standard OpenAI API client** (`/v1/models`, `/v1/responses` with `/v1/chat/completions` fallback, and optional `/v1/embeddings`). This project does **not** directly integrate with the official OpenAI API or OpenAI/ChatGPT subscriptions—it only speaks the Standard OpenAI API protocol against whatever endpoint you configure. To use an OpenAI/ChatGPT subscription, route requests through an external **`llm-bridge`** gateway. Without an external endpoint configured, the app also runs offline for library management and keyword search.
 
-> **Repository scope**: External inference/embedding services (e.g., `llm-bridge`, OpenAI API, or Ollama) are not bundled in this repository. Without any external endpoint configured, PDF management, metadata lookup/editing, and SQLite page-level keyword search continue working offline.
+> **Repository scope**: This repository implements only a Standard OpenAI API client and does not bundle any external model gateway, OpenAI subscription adapter, or inference service (such as `llm-bridge` or Ollama). Connecting an OpenAI/ChatGPT subscription requires deploying `llm-bridge` separately. Without an external endpoint configured, PDF management, metadata lookup/editing, and SQLite page-level keyword search continue working offline.
 
 Detailed architecture boundaries, API behavior, and security rules are documented in [doc/ARCHITECTURE.md](doc/ARCHITECTURE.md).
 
@@ -22,9 +22,9 @@ Detailed architecture boundaries, API behavior, and security rules are documente
 
 ## Why Gemini Embeddings?
 
-Literature Lab decouples **semantic vector indexing** (`/v1/embeddings`) from **chat/Wiki text generation** (`/v1/responses` or `/v1/chat/completions`), and uses Gemini embeddings (`google/gemini-embedding-2` by default) via an OpenAI-compatible gateway such as `llm-bridge` (while also supporting standard `text-embedding-3-small` / `text-embedding-3-large`) for four practical reasons:
+Literature Lab decouples **semantic vector indexing** (`/v1/embeddings`) from **chat/Wiki text generation** (`/v1/responses` or `/v1/chat/completions`), and uses Gemini embeddings (`google/gemini-embedding-2` by default) with a Standard OpenAI API gateway such as `llm-bridge` (while also supporting standard `text-embedding-3-small` / `text-embedding-3-large`) for four practical reasons:
 
-1. **Upstream capability split**: Gateways backed by subscription/response-only text models expose `/v1/responses` without hosting `/v1/embeddings`. Separating the embedding config (`OPENAI_EMBEDDING_*`) lets each task use the best endpoint.
+1. **Upstream capability split**: When using an OpenAI/ChatGPT subscription through `llm-bridge`, the subscription text channel exposes `/v1/responses` without providing `/v1/embeddings`. Separating the embedding config (`OPENAI_EMBEDDING_*`) lets text generation and semantic embeddings route to independent backends.
 2. **Lightweight self-hosted servers**: Offloading embeddings avoids running a heavyweight local Ollama or GPU inference stack just to build semantic search, while local SQLite FTS5 keyword search remains available with zero external dependencies.
 3. **Cross-lingual retrieval & rate-limit isolation**: `google/gemini-embedding-2` handles cross-lingual academic queries (e.g., Chinese questions retrieving English paper passages), supports task-specific formatting and configurable dimensions (`3072` or `1536`), keeps upstream Google API keys isolated server-side, and lets PDF vector indexing continue even if text generation hits a rate limit.
 4. **Cost fit with Google AI Pro**: Google AI Pro includes a monthly **$10 / €8 credit** usable in Google AI Studio, easily covering embedding costs for a personal academic literature library.
@@ -47,7 +47,7 @@ Wiki builds are triggered manually from **Build wiki for pending** or single-pap
 
 ### 1. Docker Compose
 
-Configure your OpenAI API or `llm-bridge` endpoint and run cleanly in a hardened container:
+Configure your Standard OpenAI API endpoint (for example, `llm-bridge` if you are connecting an OpenAI/ChatGPT subscription) and run cleanly in a hardened container:
 
 ```sh
 cp .env.example .env   # set OPENAI_BASE_URL, OPENAI_API_KEY, and optional OPENAI_EMBEDDING_*
@@ -76,6 +76,6 @@ python3 -m venv .venv
 ## Documentation & License
 
 - [doc/ARCHITECTURE.md](doc/ARCHITECTURE.md) ([简体中文](doc/ARCHITECTURE.zh-CN.md)) — System architecture, data boundaries, and privacy/security design
-- [doc/DEPLOYMENT.md](doc/DEPLOYMENT.md) ([简体中文](doc/DEPLOYMENT.zh-CN.md)) — Docker, Nginx HTTPS Basic Auth, OpenAI API / `llm-bridge`, and optional Ollama setup
+- [doc/DEPLOYMENT.md](doc/DEPLOYMENT.md) ([简体中文](doc/DEPLOYMENT.zh-CN.md)) — Docker, Nginx HTTPS Basic Auth, Standard OpenAI API / `llm-bridge`, and optional Ollama setup
 - [doc/README.zh-CN.md](doc/README.zh-CN.md) — Simplified Chinese README
 - [LICENSE](LICENSE) — MIT License (Copyright 2026 Dries Faems)

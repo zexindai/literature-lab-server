@@ -4,7 +4,7 @@ English | [简体中文](ARCHITECTURE.zh-CN.md)
 
 **Scope**　Self-hosted academic literature manager and Markdown Wiki server
 
-Built on [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab), preserving FastAPI, SQLite, PyMuPDF PDF parsing, page-grounded search, and local Markdown Wiki storage. Uploading and organizing papers run locally by default. When text generation or semantic indexing is requested, the server connects over the **Standard OpenAI HTTP API** (`/v1/models`, `/v1/responses` with `/v1/chat/completions` fallback, and optional `/v1/embeddings`) to the OpenAI API, `llm-bridge`, or another compatible endpoint, while also retaining optional local Ollama support.
+Built on [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab), preserving FastAPI, SQLite, PyMuPDF PDF parsing, page-grounded search, and local Markdown Wiki storage. Uploading and organizing papers run locally by default. Literature Lab does not directly integrate with the official OpenAI API or OpenAI/ChatGPT subscriptions; when text generation or semantic indexing is requested, it communicates strictly over the **Standard OpenAI HTTP API** (`/v1/models`, `/v1/responses` with `/v1/chat/completions` fallback, and optional `/v1/embeddings`) to a configured endpoint—using an external **`llm-bridge`** gateway when accessing an OpenAI/ChatGPT subscription—while retaining optional local Ollama support.
 
 ## 1. System Boundaries
 
@@ -25,7 +25,7 @@ flowchart LR
     J <-->|"Checkpoints, Citations & Usage"| D
     J -->|"Atomic Write After Validation"| W["Markdown Wiki"]
     J <--> A["OpenAI Client · app/openai_client.py"]
-    A <-->|"HTTP/HTTPS /v1/responses or /chat/completions"| G["OpenAI API / llm-bridge"]
+    A <-->|"HTTP/HTTPS /v1/responses or /chat/completions"| G["Standard OpenAI API Endpoint (e.g., llm-bridge)"]
 ```
 
 - **Browser** accesses only the Literature Lab web UI and never handles upstream API credentials. The app does not implement multi-user accounts or frontend password checks; it binds strictly to `127.0.0.1:8765` and relies on a host HTTPS reverse proxy (e.g., Nginx `auth_basic` with bcrypt passwords) to protect `/` and all `/api/*` routes while stripping the forwarded `Authorization` header. Never expose the backend port directly without authentication.
