@@ -1576,6 +1576,69 @@ $("#sub-test-run").onclick = async () => {
 // ---------------------------------------------------------------- disclaimer
 function openDisclaimer() { $("#disclaimer-dialog").showModal(); }
 
+// ---------------------------------------------------------------- Claude UI helpers: sidebar collapse, theme toggle, composer auto-grow
+(function initClaudeUiHelpers() {
+  const body = document.body;
+  const openBtn = $("#sidebar-open");
+  const toggleBtn = $("#sidebar-toggle");
+  function applySidebar(collapsed) {
+    body.classList.toggle("sidebar-collapsed", collapsed);
+    if (openBtn) openBtn.hidden = !collapsed;
+  }
+  try {
+    applySidebar(localStorage.getItem("litlab_sidebar") === "collapsed");
+  } catch {}
+  if (toggleBtn) {
+    toggleBtn.addEventListener("click", () => {
+      const collapsed = !body.classList.contains("sidebar-collapsed");
+      applySidebar(collapsed);
+      try { localStorage.setItem("litlab_sidebar", collapsed ? "collapsed" : "open"); } catch {}
+    });
+  }
+  if (openBtn) {
+    openBtn.addEventListener("click", () => {
+      applySidebar(false);
+      try { localStorage.setItem("litlab_sidebar", "open"); } catch {}
+    });
+  }
+
+  const themeBtn = $("#theme-toggle");
+  function syncThemeLabel() {
+    if (!themeBtn) return;
+    const isDark = document.documentElement.dataset.theme === "dark";
+    themeBtn.textContent = isDark ? "Light mode" : "Dark mode";
+  }
+  syncThemeLabel();
+  if (themeBtn) {
+    themeBtn.addEventListener("click", () => {
+      const isDark = document.documentElement.dataset.theme === "dark";
+      if (isDark) {
+        delete document.documentElement.dataset.theme;
+        try { localStorage.setItem("litlab_theme", "light"); } catch {}
+      } else {
+        document.documentElement.dataset.theme = "dark";
+        try { localStorage.setItem("litlab_theme", "dark"); } catch {}
+      }
+      syncThemeLabel();
+    });
+  }
+
+  const askInput = $("#ask-input");
+  const askForm = $("#ask-form");
+  if (askInput) {
+    const resizeAsk = () => {
+      askInput.style.height = "auto";
+      askInput.style.height = `${Math.min(askInput.scrollHeight, 220)}px`;
+    };
+    askInput.addEventListener("input", resizeAsk);
+    if (askForm) {
+      askForm.addEventListener("submit", () => {
+        requestAnimationFrame(() => { askInput.style.height = ""; });
+      });
+    }
+  }
+})();
+
 setInterval(poll, 3000);
 poll();
 loadProjects();

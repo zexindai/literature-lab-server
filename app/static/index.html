@@ -5,12 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Literature Lab</title>
   <link rel="stylesheet" href="/static/style.css?v=11">
+  <script>
+    try { if (localStorage.getItem("litlab_theme") === "dark") document.documentElement.dataset.theme = "dark"; } catch {}
+  </script>
 </head>
 <body>
 <aside id="sidebar">
   <div class="brand">
     <div class="logo">LL</div>
-    <div><div class="brand-name">Literature Lab</div><div class="brand-sub">literature per project</div></div>
+    <div class="brand-text"><div class="brand-name">Literature Lab</div><div class="brand-sub">literature per project</div></div>
+    <button type="button" class="side-toggle" id="sidebar-toggle" title="Collapse sidebar" aria-label="Collapse sidebar">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="2" y="2.5" width="12" height="11" rx="2"/>
+        <path d="M6 2.5v11"/>
+      </svg>
+    </button>
   </div>
   <button id="new-project" class="btn primary block">+ New project</button>
   <nav id="project-list"></nav>
@@ -20,10 +29,19 @@
     <div id="queue-text" class="muted small"></div>
     <button type="button" class="btn small-btn side-sub-btn" id="sub-open-btn">Model &amp; status…</button>
   </div>
-  <a id="disclaimer-link" class="side-link" onclick="openDisclaimer()">Disclaimer · provided as is, no warranty</a>
+  <div class="side-footer">
+    <button type="button" class="side-footer-btn" id="theme-toggle" title="Switch light or dark theme">Dark mode</button>
+    <a id="disclaimer-link" class="side-link" onclick="openDisclaimer()">Disclaimer</a>
+  </div>
 </aside>
 
 <main id="main">
+  <button type="button" class="main-sidebar-open" id="sidebar-open" hidden title="Open sidebar" aria-label="Open sidebar">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="2" y="2.5" width="12" height="11" rx="2"/>
+      <path d="M6 2.5v11"/>
+    </svg>
+  </button>
   <section id="empty-state" class="empty">
     <h1>Welcome</h1>
     <p>Create a project for each research project or paper you are writing. Then drop the PDFs you read into it.
@@ -69,9 +87,9 @@
         <label class="btn primary">Add PDFs<input id="file-input" type="file" accept="application/pdf" multiple hidden></label>
       </div>
       <div id="dropzone" class="dropzone">
-        <div class="drop-icon">⇩</div>
-        <div><b>Drag and drop PDFs here</b> (or anywhere on this page)</div>
-        <div class="muted small">PDFs are parsed and indexed locally. Metadata uses PDF properties and optional Crossref lookup.</div>
+        <span class="drop-icon" aria-hidden="true">↑</span>
+        <span><b>Drop PDFs here</b> or click to browse</span>
+        <span class="muted small drop-note">Local parsing &amp; page search · optional Crossref lookup</span>
       </div>
       <div id="semantic-tools" class="small" hidden>
         <label><input id="embed-uploads" type="checkbox"> Build semantic index for new PDFs</label>
