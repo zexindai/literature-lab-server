@@ -19,6 +19,8 @@ docker compose up -d --build
 docker compose ps
 ```
 
+> `compose.yaml` 默认在本地构建 `literature-lab:local`；如需直接拉取预构建多架构镜像（`linux/amd64`、`linux/arm64`），可使用 `ghcr.io/zexindai/literature-lab-server:latest`。
+
 3. 检查本地健康状态与端口绑定（确认仅绑定 `127.0.0.1:8765`）：
 
 ```sh

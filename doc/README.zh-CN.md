@@ -82,6 +82,8 @@ docker compose up -d --build
 
 随后通过 HTTPS 反代打开界面，进入 **OpenAI model & status…** 选择或输入模型 ID 并保存。
 
+GitHub Actions 也会自动构建并推送多架构镜像（`linux/amd64`、`linux/arm64`）至 `ghcr.io/zexindai/literature-lab-server:latest`。
+
 ### 2. HTTPS 反向代理（Nginx + Basic Auth）
 
 容器仅绑定 `127.0.0.1:8765`，生产访问请配置覆盖 `/` 与 `/api/*` 的 HTTPS 反代认证。详见 [DEPLOYMENT.zh-CN.md](DEPLOYMENT.zh-CN.md)、通用脱敏模板 [deploy/nginx.conf.example](../deploy/nginx.conf.example) 与 bcrypt 密码生成脚本 [scripts/generate_htpasswd.py](../scripts/generate_htpasswd.py)。

@@ -84,6 +84,8 @@ docker compose up -d --build
 
 Then open the app behind your HTTPS reverse proxy and select or enter your model under **OpenAI model & status…**.
 
+Prebuilt multi-arch images (`linux/amd64`, `linux/arm64`) are also published via GitHub Actions to `ghcr.io/zexindai/literature-lab-server:latest`.
+
 ### 2. HTTPS Reverse Proxy (Nginx + Basic Auth)
 
 The container listens only on `127.0.0.1:8765`. Always place it behind HTTPS with authentication covering both `/` and `/api/*`. See [doc/DEPLOYMENT.md](doc/DEPLOYMENT.md), the hardened template [deploy/nginx.conf.example](deploy/nginx.conf.example), and the stdlib bcrypt generator [scripts/generate_htpasswd.py](scripts/generate_htpasswd.py).

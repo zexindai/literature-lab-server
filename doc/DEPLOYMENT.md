@@ -19,6 +19,8 @@ docker compose up -d --build
 docker compose ps
 ```
 
+> `compose.yaml` builds `literature-lab:local` locally by default. Alternatively, prebuilt multi-arch images (`linux/amd64`, `linux/arm64`) are published to `ghcr.io/zexindai/literature-lab-server:latest`.
+
 3. Verify local health and loopback-only binding (`127.0.0.1:8765`):
 
 ```sh
