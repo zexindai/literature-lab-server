@@ -31,7 +31,7 @@ services:
       GCP_LLM_BRIDGE_EMBEDDING_MODEL: ${GCP_LLM_BRIDGE_EMBEDDING_MODEL:-}
       GCP_LLM_BRIDGE_EMBEDDING_DIMENSIONS: ${GCP_LLM_BRIDGE_EMBEDDING_DIMENSIONS:-}
     volumes:
-      - literature_data:/var/lib/literature-lab
+      - ${LITERATURE_LAB_DATA_SOURCE:-literature_data}:/var/lib/literature-lab
     healthcheck:
       test:
         [
