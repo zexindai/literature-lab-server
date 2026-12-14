@@ -50,7 +50,7 @@ async function selectProject(id) {
   closeDrawer(); closeArtifact(); currentPage = "overview"; selectedSources = null;
   searchSequence++;
   $("#embed-uploads").checked = false;
-  $("#ask-assisted").checked = $("#ask-notes").checked = false;
+  $("#ask-assisted").checked = $("#ask-notes").checked = $("#ask-web").checked = false;
   $("#passage-search-input").value = ""; $("#passage-search-results").hidden = true; $("#passage-search-results").innerHTML = ""; $("#passage-search-clear").hidden = true;
   $("#chat-log").innerHTML = ""; $("#lint-report").innerHTML = ""; clearInterval(lintTimer); lintTimer = null; lintJob = null;
   await loadPapers();
@@ -765,8 +765,11 @@ function formatUsage(u) {
 
 function chatAnswerBodyHtml(c) {
   const cits = (c.citations || []).filter((x) => x.used);
-  const list = cits.map((x) => `<button class="cite" data-chat="${c.id}" data-n="${x.n}">${x.n}</button> ${esc(x.label)}`).join("<br>");
-  const modeLabel = { papers: "papers", wiki: "wiki", both: "papers + wiki" }[c.mode] || c.mode;
+  const list = cits.map((x) => x.type === "web" && /^https?:\/\//i.test(x.url || "")
+    ? `<span class="muted">[${x.n}]</span> <a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title || x.label)} ↗</a>`
+    : `<button class="cite" data-chat="${c.id}" data-n="${x.n}">${x.n}</button> ${esc(x.label)}`).join("<br>");
+  let modeLabel = { papers: "papers", wiki: "wiki", both: "papers + wiki" }[c.mode] || c.mode;
+  if (cits.some((x) => x.type === "web")) modeLabel += " + web";
   const usageText = formatUsage(c.usage);
   return `${c.html}
       ${list ? `<details class="refs"><summary>${cits.length} source${cits.length === 1 ? "" : "s"} cited</summary>${list}</details>` : ""}
@@ -813,6 +816,10 @@ function renderSuggestButton() {
 }
 function bindChat() {
   bindWikilinks($("#chat-log"), { inArtifact: true });
+  $("#chat-log").querySelectorAll('a[href^="http"]').forEach((a) => {
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+  });
   $("#chat-log").querySelectorAll(".save-chat").forEach((b) => (b.onclick = async () => {
     const r = await api(`/api/chats/${b.dataset.id}/save`, { method: "POST" }); toast("Saved to wiki as " + r.path); loadChats();
   }));
@@ -846,6 +853,10 @@ function showCite(e, b) {
   }
   if (s.type === "note") {
     openNote(s.note_id);
+    return;
+  }
+  if (s.type === "web" && /^https?:\/\//i.test(s.url || "")) {
+    window.open(s.url, "_blank", "noopener,noreferrer");
   }
 }
 document.addEventListener("click", (e) => { if (!e.target.closest("#cite-pop") && !e.target.closest(".cite")) $("#cite-pop").hidden = true; });
@@ -856,12 +867,15 @@ $("#ask-form").onsubmit = async (e) => {
   if ($("#ask-btn").disabled) return;
   const q = $("#ask-input").value.trim(); if (!q) return;
   const ids = chatMode === "wiki" ? null : selectedIds();
-  if (chatMode !== "wiki" && !ids.length) return toast("Choose at least one paper first (Choose papers…)");
+  const web_search = !$("#web-option").hidden && $("#ask-web").checked;
+  if (chatMode !== "wiki" && !ids.length && !web_search) return toast("Choose at least one paper first (Choose papers…)");
   const btn = $("#ask-btn"); btn.disabled = true; btn.innerHTML = "<span class='spin' aria-hidden='true'>◌</span>"; btn.setAttribute("aria-label", "Thinking…");
   const log = $("#chat-log");
   if ($("#chat-log .chat-empty")) log.innerHTML = "";
   $("#suggest").innerHTML = "";
-  const where = chatMode === "wiki" ? "the wiki" : chatMode === "both" ? "the papers and the wiki" : "the papers";
+  const where = web_search
+    ? (chatMode !== "wiki" && !ids.length ? "the web" : "selected sources and the web")
+    : chatMode === "wiki" ? "the wiki" : chatMode === "both" ? "the papers and the wiki" : "the papers";
   log.insertAdjacentHTML(
     "beforeend",
     `<div class="q">${esc(q)}</div><div class="a streaming-a"><div class="stream-status muted small"><span class="spin">◌</span> Reading ${where}…</div><div class="stream-text" hidden></div></div>`,
@@ -887,7 +901,7 @@ $("#ask-form").onsubmit = async (e) => {
     const resp = await fetch(`/api/projects/${currentProject.id}/ask/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question: q, mode: chatMode, paper_ids: ids, assisted, include_notes, semantic }),
+      body: JSON.stringify({ question: q, mode: chatMode, paper_ids: ids, assisted, include_notes, semantic, web_search }),
     });
     if (!resp.ok) {
       let msg = await resp.text();
@@ -1442,7 +1456,7 @@ async function poll() {
       else { dot.className = "dot ok"; textEl.textContent = `OpenAI · ${s.model}`; }
     }
     const isOpenAI = s.provider === "openai";
-    $("#search-assisted").hidden = $("#search-notice").hidden = $("#expand-option").hidden = !isOpenAI;
+    $("#search-assisted").hidden = $("#search-notice").hidden = $("#expand-option").hidden = $("#web-option").hidden = !isOpenAI;
     if (isOpenAI) {
       $("#sub-open-btn").textContent = "OpenAI model & status…";
       $("#search-assisted").textContent = "AI search & rank";

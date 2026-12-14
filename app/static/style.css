@@ -1189,6 +1189,10 @@ button.cite:hover { color: var(--ink); text-decoration: underline; }
   line-height: 1.75;
 }
 .refs summary { cursor: pointer; }
+.refs a { color: var(--accent); text-decoration: none; }
+.refs a:hover { text-decoration: underline; }
+.a a { color: var(--accent); text-decoration: none; }
+.a a:hover { text-decoration: underline; }
 .cite-pop {
   position: fixed;
   z-index: 40;

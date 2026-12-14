@@ -21,7 +21,7 @@ from pathlib import Path
 
 import markdown as md
 
-from . import db, library, llm, pdftools, steps
+from . import db, library, llm, openai_client, pdftools, steps
 from .config import CFG
 from .metadata import norm, similar
 
@@ -711,7 +711,7 @@ def select_pages(project: dict, question: str, max_pages: int = 8) -> list[str]:
 
 
 def ask(project: dict, question: str, mode: str = "wiki", paper_ids=None, *,
-        assisted=False, include_notes=False, semantic=False,
+        assisted=False, include_notes=False, semantic=False, web_search=False,
         on_status=None, on_delta=None) -> dict:
     """Answers from the wiki, the papers, or both; stores the exchange in the chat history."""
     from . import retrieval
@@ -721,6 +721,8 @@ def ask(project: dict, question: str, mode: str = "wiki", paper_ids=None, *,
     if include_notes and mode != "wiki":
         scope.extend(-r["id"] for r in db.query(
             "SELECT id FROM notes WHERE project_id=? AND use_as_source=1 ORDER BY id", (project["id"],)))
+    if web_search:
+        scope.append(0)
     # Only the contiguous tail with the same mode and concrete scope is conversation history.
     prev = []
     for row in db.query("SELECT question, answer, mode, scope FROM chats WHERE project_id=? ORDER BY id DESC LIMIT 2",
@@ -732,7 +734,7 @@ def ask(project: dict, question: str, mode: str = "wiki", paper_ids=None, *,
     with steps.gate.turn(interactive=True):
         r = retrieval.answer(project, question, mode=mode, paper_ids=[i for i in scope if i > 0],
                              history=prev, assisted=assisted, include_notes=include_notes,
-                             semantic=semantic, info=info,
+                             semantic=semantic, info=info, web_search=web_search,
                              on_status=on_status, on_delta=on_delta)
     append_log(project, f"query ({mode})", question[:120])
     usage_json = json.dumps(r["usage"], ensure_ascii=False) if r.get("usage") else ""
@@ -771,6 +773,8 @@ def citations_to_links(project: dict, text: str, citations: list[dict]) -> str:
             return f" ({c['label']})"
         if c["type"] == "wiki":
             return f" ([[{c['path']}]])"
+        if c["type"] == "web" and openai_client.sanitize_web_url(c.get("url")):
+            return f" ([{c.get('title') or c['label']}]({c['url']}))"
         return f" ({c['label']})"
     return re.sub(r"\s?\[(\d{1,2})\]", repl, text)
 

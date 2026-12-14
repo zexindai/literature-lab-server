@@ -491,6 +491,7 @@ class AskIn(BaseModel):
     semantic: bool = False
     assisted: bool = False
     include_notes: bool = False
+    web_search: bool = False
     mode: str = "papers"            # papers | wiki | both
     paper_ids: list[int] | None = None
 
@@ -520,7 +521,8 @@ def ask(pid: int, body: AskIn):
         raise HTTPException(400, "mode must be papers, wiki or both")
     try:
         chat = wiki.ask(project, body.question.strip(), mode=body.mode, paper_ids=body.paper_ids,
-                        assisted=body.assisted, include_notes=body.include_notes, semantic=body.semantic)
+                        assisted=body.assisted, include_notes=body.include_notes,
+                        semantic=body.semantic, web_search=body.web_search)
     except llm.SubscriptionError:
         raise
     except llm.LLMError as e:
@@ -555,6 +557,7 @@ def ask_stream(pid: int, body: AskIn):
                 assisted=body.assisted,
                 include_notes=body.include_notes,
                 semantic=body.semantic,
+                web_search=body.web_search,
                 on_status=lambda stage, message: emit("status", {"stage": stage, "message": message}),
                 on_delta=lambda text: emit("delta", {"text": text}),
             )

@@ -49,6 +49,7 @@ class GenerationResult:
     upstream_request_id: str | None = None
     usage: dict[str, int] | None = None
     done_reason: str | None = None
+    web_sources: list[dict[str, str]] | None = None
 
 
 def reset_state() -> None:
@@ -532,7 +533,13 @@ def _normalize_messages(messages: list[dict], *, schema: dict | None, request_id
     return instructions, input_messages
 
 
-def _build_responses_body(instructions: str | None, input_messages: list[dict[str, str]], *, model: str) -> dict[str, object]:
+def _build_responses_body(
+    instructions: str | None,
+    input_messages: list[dict[str, str]],
+    *,
+    model: str,
+    tools: list[dict[str, object]] | None = None,
+) -> dict[str, object]:
     body: dict[str, object] = {
         "model": model,
         "input": input_messages,
@@ -541,6 +548,8 @@ def _build_responses_body(instructions: str | None, input_messages: list[dict[st
     }
     if instructions:
         body["instructions"] = instructions
+    if tools:
+        body["tools"] = tools
     return body
 
 
@@ -591,6 +600,64 @@ def _iter_sse_frames(lines: Iterator[str]) -> Iterator[tuple[str, str]]:
             data_lines.append(value)
     if data_lines:
         yield (event_name or "", "\n".join(data_lines))
+
+
+def sanitize_web_url(raw: object) -> str | None:
+    """Allow only safe HTTP(S) URLs with a valid hostname for external citations."""
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    if not cleaned or len(cleaned) > 2048 or any(ord(ch) <= 32 or ord(ch) == 127 for ch in cleaned):
+        return None
+    parsed = urlsplit(cleaned)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+        return None
+    return cleaned
+
+
+def _extract_web_sources(
+    output: object,
+    extra_annotations: list[dict] | None = None,
+) -> list[dict[str, str]]:
+    seen: set[str] = set()
+    sources: list[dict[str, str]] = []
+
+    def _add(raw_url: object, raw_title: object) -> None:
+        url = sanitize_web_url(raw_url)
+        if not url or url in seen:
+            return
+        seen.add(url)
+        host = urlsplit(url).hostname or url
+        title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else host
+        sources.append({"title": title[:240], "url": url})
+
+    def _consume_annotation(ann: object) -> None:
+        if not isinstance(ann, dict):
+            return
+        if ann.get("type") == "url_citation":
+            nested = ann.get("url_citation") if isinstance(ann.get("url_citation"), dict) else {}
+            _add(ann.get("url") or nested.get("url"), ann.get("title") or nested.get("title"))
+
+    for ann in extra_annotations or ():
+        _consume_annotation(ann)
+
+    if isinstance(output, list):
+        for item in output:
+            if not isinstance(item, dict):
+                continue
+            content = item.get("content")
+            if isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict):
+                        for ann in part.get("annotations") or ():
+                            _consume_annotation(ann)
+            action = item.get("action")
+            if item.get("type") == "web_search_call" and isinstance(action, dict):
+                for src in action.get("sources") or ():
+                    if isinstance(src, dict):
+                        _add(src.get("url"), src.get("title"))
+
+    return sources
 
 
 def _extract_response_output_text(output: object) -> str:
@@ -667,6 +734,7 @@ class OpenAIStreamSession:
         text: str,
         usage: dict[str, int] | None,
         done_reason: str | None = None,
+        web_sources: list[dict[str, str]] | None = None,
     ) -> dict[str, object]:
         _clear_usage_pause()
         _set_last_error("")
@@ -699,6 +767,8 @@ class OpenAIStreamSession:
             payload["usage"] = usage
         if done_reason is not None:
             payload["done_reason"] = done_reason
+        if web_sources:
+            payload["web_sources"] = web_sources
         return payload
 
     def _raise_stream_error(self, err: SubscriptionError, *, status: str = "error") -> None:
@@ -716,6 +786,7 @@ class OpenAIStreamSession:
 
     def _iter_responses_events(self) -> Iterator[tuple[str, dict[str, object]]]:
         parts: list[str] = []
+        seen_annotations: list[dict] = []
         terminal_seen = False
 
         try:
@@ -754,7 +825,13 @@ class OpenAIStreamSession:
                 else:
                     self.upstream_request_id = _sanitize_upstream_id(chunk.get("id")) or self.upstream_request_id
 
-                if ev == "response.output_text.delta":
+                if ev in ("response.web_search_call.in_progress", "response.web_search_call.searching"):
+                    yield "status", {"stage": "web_search", "message": "Searching the web…"}
+                elif ev == "response.output_text.annotation.added":
+                    ann = chunk.get("annotation")
+                    if isinstance(ann, dict):
+                        seen_annotations.append(ann)
+                elif ev == "response.output_text.delta":
                     delta = chunk.get("delta")
                     if isinstance(delta, str) and delta:
                         parts.append(delta)
@@ -768,7 +845,8 @@ class OpenAIStreamSession:
                     text = "".join(parts)
                     if not text and resp_obj is not None:
                         text = _extract_response_output_text(resp_obj.get("output"))
-                    yield "done", self._finish(text=text, usage=usage)
+                    web_sources = _extract_web_sources((resp_obj or {}).get("output"), seen_annotations)
+                    yield "done", self._finish(text=text, usage=usage, web_sources=web_sources)
                     return
                 elif ev == "response.incomplete":
                     terminal_seen = True
@@ -1016,6 +1094,7 @@ def open_stream_session(
     model: str | None = None,
     schema: dict | None = None,
     temperature: float | None = None,
+    tools: list[dict[str, object]] | None = None,
     task_type: str = "chat",
     timeout: float = 300.0,
 ) -> OpenAIStreamSession:
@@ -1045,9 +1124,27 @@ def open_stream_session(
     try:
         stack, resp = _open_stream(
             f"{base}/responses",
-            _build_responses_body(instructions, input_messages, model=resolved_model),
+            _build_responses_body(instructions, input_messages, model=resolved_model, tools=tools),
         )
         if resp.status_code != 200 and _should_fallback_to_chat_completions(resp):
+            if tools:
+                err = make_subscription_error(
+                    "unsupported_tool",
+                    http_status=400,
+                    action="fix_request",
+                    message="Web search requires a /v1/responses endpoint that supports built-in web_search.",
+                    request_id=req_id,
+                )
+                _set_last_error(str(err))
+                audit_event(
+                    task_type=task_type,
+                    status="error",
+                    request_id=req_id,
+                    model=resolved_model,
+                    duration_ms=round((time.monotonic() - started) * 1000, 1),
+                    error_code=err.code,
+                )
+                raise err
             stack.close()
             stack = None
             protocol = "chat_completions"
@@ -1172,9 +1269,11 @@ def generate_text(
     model: str | None = None,
     schema: dict | None = None,
     temperature: float | None = None,
+    tools: list[dict[str, object]] | None = None,
     task_type: str = "chat",
     timeout: float = 300.0,
     on_progress: Callable[[int], None] | None = None,
+    on_status: Callable[[str, str], None] | None = None,
     on_delta: Callable[[str], None] | None = None,
 ) -> GenerationResult:
     """Execute one streaming OpenAI request and return only after completion."""
@@ -1184,12 +1283,16 @@ def generate_text(
         model=model,
         schema=schema,
         temperature=temperature,
+        tools=tools,
         task_type=task_type,
         timeout=timeout,
     ) as session:
         total_chars = 0
         for kind, payload in session.iter_events():
-            if kind == "delta":
+            if kind == "status":
+                if on_status is not None:
+                    on_status(str(payload.get("stage") or "status"), str(payload.get("message") or ""))
+            elif kind == "delta":
                 chunk = str(payload["text"])
                 total_chars += len(chunk)
                 if on_delta is not None:
@@ -1197,6 +1300,7 @@ def generate_text(
                 if on_progress is not None:
                     on_progress(total_chars)
             elif kind == "done":
+                raw_web = payload.get("web_sources")
                 return GenerationResult(
                     text=str(payload["text"]),
                     request_id=session.request_id,
@@ -1205,5 +1309,6 @@ def generate_text(
                     or session.upstream_request_id,
                     usage=sanitize_usage(payload.get("usage")),
                     done_reason=str(payload["done_reason"]) if payload.get("done_reason") else None,
+                    web_sources=raw_web if isinstance(raw_web, list) else None,
                 )
     raise make_subscription_error("result_unknown", request_id=session.request_id)

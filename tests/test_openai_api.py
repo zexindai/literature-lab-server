@@ -33,6 +33,7 @@ class MockOpenAIState:
             "output_tokens_details": {"reasoning_tokens": 4},
             "total_tokens": 138,
         }
+        self.next_web_annotations: list[dict] = []
 
 
 def _start_mock_openai(state: MockOpenAIState):
@@ -163,6 +164,18 @@ def _start_mock_openai(state: MockOpenAIState):
                     )
                     return
 
+                tools = body.get("tools") or []
+                has_web_tool = any(isinstance(t, dict) and t.get("type") == "web_search" for t in tools)
+                if has_web_tool:
+                    self._write_sse_frame(
+                        "response.web_search_call.in_progress",
+                        {"type": "response.web_search_call.in_progress"},
+                    )
+                    self._write_sse_frame(
+                        "response.web_search_call.searching",
+                        {"type": "response.web_search_call.searching"},
+                    )
+
                 mid = max(1, len(reply_text) // 2)
                 for part in (reply_text[:mid], reply_text[mid:]):
                     if part:
@@ -171,17 +184,28 @@ def _start_mock_openai(state: MockOpenAIState):
                             {"type": "response.output_text.delta", "delta": part},
                         )
 
+                completed_resp: dict = {
+                    "id": "resp_upstream_01",
+                    "status": "completed",
+                    "model": body.get("model"),
+                    "usage": state.next_usage,
+                }
+                if has_web_tool and state.next_web_annotations:
+                    completed_resp["output"] = [
+                        {
+                            "type": "message",
+                            "content": [
+                                {
+                                    "type": "output_text",
+                                    "text": reply_text,
+                                    "annotations": list(state.next_web_annotations),
+                                }
+                            ],
+                        }
+                    ]
                 self._write_sse_frame(
                     "response.completed",
-                    {
-                        "type": "response.completed",
-                        "response": {
-                            "id": "resp_upstream_01",
-                            "status": "completed",
-                            "model": body.get("model"),
-                            "usage": state.next_usage,
-                        },
-                    },
+                    {"type": "response.completed", "response": completed_resp},
                 )
                 return
 
@@ -557,3 +581,72 @@ def test_ask_stream_rejects_invalid_citation_and_midstream_drop(openai_env):
     assert events_drop[-1][1]["code"] == "result_unknown"
     assert events_drop[-1][1]["partial_received"] is True
     assert client.get(f"/api/projects/{pid}/chats").json() == []
+
+
+def test_ask_stream_web_search_sends_tools_and_sanitizes_citations(openai_env):
+    client, state, _, _ = openai_env
+    assert client.put("/api/llm/model", json={"model": "chatgpt/gpt-6.3-astra"}).status_code == 200
+
+    proj = client.post("/api/projects", json={"name": "Web Search Test"}).json()
+    pid = proj["id"]
+    pdf = _make_pdf("Intro page", "Team cohesion improves remote creativity.")
+    assert client.post(f"/api/projects/{pid}/upload", files=[("files", ("team.pdf", pdf, "application/pdf"))]).is_success
+    assert worker.wait_idle()
+
+    # 1. Local-only Ask omits built-in tools
+    state.replies = ["Team cohesion improves remote creativity [1]."]
+    with client.stream(
+        "POST",
+        f"/api/projects/{pid}/ask/stream",
+        json={"question": "team cohesion", "mode": "papers", "web_search": False},
+    ) as resp:
+        assert resp.status_code == 200
+        _parse_sse(resp.read().decode("utf-8"))
+    assert "tools" not in state.generate_calls[-1]
+
+    # 2. Web search + local source sends tools=[{"type": "web_search"}] and filters unsafe URLs
+    state.next_web_annotations = [
+        {"type": "url_citation", "url": "https://example.org/paper", "title": "External Paper"},
+        {"type": "url_citation", "url": "javascript:alert(1)", "title": "XSS"},
+    ]
+    state.replies = ["Team cohesion is supported locally [1] and externally."]
+    with client.stream(
+        "POST",
+        f"/api/projects/{pid}/ask/stream",
+        json={"question": "team cohesion", "mode": "papers", "web_search": True},
+    ) as resp:
+        assert resp.status_code == 200
+        events = _parse_sse(resp.read().decode("utf-8"))
+
+    assert state.generate_calls[-1]["tools"] == [{"type": "web_search"}]
+    assert any(p.get("stage") == "web_search" for ev, p in events if ev == "status")
+    done_ev, done_payload = events[-1]
+    assert done_ev == "done"
+    web_cits = [c for c in done_payload["citations"] if c["type"] == "web"]
+    local_cits = [c for c in done_payload["citations"] if c["type"] == "paper" and c.get("used")]
+    assert len(local_cits) == 1
+    assert [c["url"] for c in web_cits] == ["https://example.org/paper"]
+    assert web_cits[0]["title"] == "External Paper"
+    assert all("javascript:" not in c.get("url", "") for c in done_payload["citations"])
+
+    chats = client.get(f"/api/projects/{pid}/chats").json()
+    assert len(chats) == 2
+    assert any(c.get("url") == "https://example.org/paper" for c in chats[1]["citations"])
+
+    # 3. Web search with zero local papers still runs and attaches web citations
+    state.next_web_annotations = [
+        {"type": "url_citation", "url": "https://example.org/overview", "title": "Remote Teams Overview"},
+    ]
+    state.replies = ["Recent surveys discuss remote team coordination."]
+    with client.stream(
+        "POST",
+        f"/api/projects/{pid}/ask/stream",
+        json={"question": "latest remote team research", "mode": "papers", "paper_ids": [], "web_search": True},
+    ) as resp:
+        assert resp.status_code == 200
+        web_only_events = _parse_sse(resp.read().decode("utf-8"))
+
+    assert state.generate_calls[-1]["tools"] == [{"type": "web_search"}]
+    done_ev2, done_payload2 = web_only_events[-1]
+    assert done_ev2 == "done"
+    assert [c["url"] for c in done_payload2["citations"] if c["type"] == "web"] == ["https://example.org/overview"]

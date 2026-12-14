@@ -129,6 +129,8 @@ def chat(
     on_progress=None,
     meta: dict | None = None,
     on_delta=None,
+    tools=None,
+    on_status=None,
 ) -> str:
     """Run text generation when explicitly requested by the user."""
     provider = CFG.get("llm_provider", "openai")
@@ -138,11 +140,13 @@ def chat(
             messages,
             schema=schema,
             temperature=temperature,
+            tools=tools,
             task_type=(meta or {}).get("task_type") or "chat",
             request_id=(meta or {}).get("request_id"),
             model=(meta or {}).get("model"),
             timeout=timeout,
             on_progress=on_progress,
+            on_status=on_status,
             on_delta=on_delta,
         )
         if meta is not None:
@@ -153,7 +157,12 @@ def chat(
                 meta["usage"] = res.usage
             if res.done_reason:
                 meta["done_reason"] = res.done_reason
+            if res.web_sources:
+                meta["web_sources"] = res.web_sources
         return res.text
+
+    if tools:
+        raise LLMError("Built-in web search requires the Standard OpenAI /v1/responses provider.")
 
     started = time.monotonic()
     model_name = (CFG.get("ollama_model") or CFG.get("model") or "").strip()
