@@ -72,7 +72,7 @@ sudo nginx -t && sudo systemctl reload nginx
 
 ## 4. 接入标准 OpenAI API / `llm-bridge` 网关
 
-Literature Lab 实现与厂商解耦的标准 OpenAI API 客户端，不内置默认 `OPENAI_BASE_URL`，也不包含 OAuth 订阅登录。请显式将 `OPENAI_BASE_URL` 指向你的标准 OpenAI API 端点；实际验证路径——以及接入 **OpenAI/ChatGPT 订阅**（和可选 Gemini 向量）的必经方式——是指向独立部署的 **`llm-bridge`** 网关：
+将 `OPENAI_BASE_URL` 配置为任意标准 OpenAI API 端点即可；接入 OpenAI/ChatGPT 订阅（以及可选 Gemini 向量）时，指向独立部署的 **`llm-bridge`** 网关：
 
 | 环境变量 | 说明 |
 |---|---|

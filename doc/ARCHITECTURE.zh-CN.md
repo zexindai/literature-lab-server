@@ -4,7 +4,7 @@
 
 **定位**　个人自托管学术文献管理与 Markdown Wiki 服务
 
-以 [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab) 为基础，保留 FastAPI、SQLite、PDF 解析、页码检索、Markdown Wiki 与可选本地 Ollama 模式。上传和整理文献默认在本地完成。需要远程文本生成或语义向量时，Literature Lab 提供与厂商解耦的**标准 OpenAI HTTP API** 客户端（`/v1/models`、`/v1/responses` 与 `/v1/chat/completions` 回退，以及可选 `/v1/embeddings`），强制显式配置 `OPENAI_BASE_URL`（不内置默认域名与 OAuth 登录）：按协议可指向任意标准 OpenAI API 端点，实际联调验证环境为自托管 **`llm-bridge`** 网关（接入 OpenAI/ChatGPT 订阅时也必须通过 `llm-bridge` 中转）。
+以 [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab) 为基础，保留 FastAPI、SQLite、PDF 解析、页码检索、Markdown Wiki 与可选本地 Ollama 模式。上传和整理文献默认在本地完成。需要远程文本生成或语义向量时，Literature Lab 通过**标准 OpenAI HTTP API**（`/v1/models`、`/v1/responses` 与 `/v1/chat/completions` 回退，以及可选 `/v1/embeddings`）连接显式配置的 `OPENAI_BASE_URL` 端点；接入 OpenAI/ChatGPT 订阅时，经由独立部署的 **`llm-bridge`** 网关中转。
 
 ## 1. 系统边界
 

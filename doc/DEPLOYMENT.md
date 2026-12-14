@@ -72,7 +72,7 @@ All uploaded PDFs, the SQLite database (`library.db`), and generated Markdown Wi
 
 ## 4. Standard OpenAI API / `llm-bridge` Setup
 
-Literature Lab implements a vendor-neutral Standard OpenAI API client with no built-in default `OPENAI_BASE_URL` and no OAuth login. Configure `OPENAI_BASE_URL` explicitly to any Standard OpenAI API endpoint; the tested deployment path—and the required path for using an **OpenAI/ChatGPT subscription** (plus optional Gemini embeddings)—is a self-hosted **`llm-bridge`** gateway:
+Configure `OPENAI_BASE_URL` to any Standard OpenAI API endpoint—or point it at a self-hosted **`llm-bridge`** gateway to connect an OpenAI/ChatGPT subscription (and optional Gemini embeddings):
 
 | Environment Variable | Description |
 |---|---|

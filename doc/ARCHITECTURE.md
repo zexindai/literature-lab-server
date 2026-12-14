@@ -4,7 +4,7 @@ English | [简体中文](ARCHITECTURE.zh-CN.md)
 
 **Scope**　Self-hosted academic literature manager and Markdown Wiki server
 
-Built on [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab), preserving FastAPI, SQLite, PyMuPDF PDF parsing, page-grounded search, local Markdown Wiki storage, and optional local Ollama support. Uploading and organizing papers run locally by default. For remote generation or semantic indexing, Literature Lab implements a vendor-neutral **Standard OpenAI HTTP API** client (`/v1/models`, `/v1/responses` with `/v1/chat/completions` fallback, and optional `/v1/embeddings`) requiring an explicit `OPENAI_BASE_URL` (no built-in default host or OAuth flow): any Standard OpenAI API endpoint can be configured in principle, while the verified deployment path uses a self-hosted **`llm-bridge`** gateway (required when connecting an OpenAI/ChatGPT subscription).
+Built on [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab), preserving FastAPI, SQLite, PyMuPDF PDF parsing, page-grounded search, local Markdown Wiki storage, and optional local Ollama support. Uploading and organizing papers run locally by default. For remote generation or semantic indexing, Literature Lab communicates over the **Standard OpenAI HTTP API** (`/v1/models`, `/v1/responses` with `/v1/chat/completions` fallback, and optional `/v1/embeddings`) using an explicitly configured `OPENAI_BASE_URL`, or via a separately deployed **`llm-bridge`** gateway when connecting an OpenAI/ChatGPT subscription.
 
 ## 1. System Boundaries
 
