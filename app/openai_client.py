@@ -15,7 +15,6 @@ from . import db
 from .config import CFG
 from .errors import SubscriptionError, audit_event, make_subscription_error, sanitize_usage
 
-DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 USAGE_HELP_URL = "https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites"
 
 _SETTING_OPENAI_MODEL = "openai_model"
@@ -85,11 +84,7 @@ def _clear_usage_pause() -> None:
 
 
 def effective_base_url() -> str:
-    raw = (CFG.get("openai_base_url") or "").strip().rstrip("/")
-    api_key = (CFG.get("openai_api_key") or "").strip()
-    if not raw and api_key:
-        return DEFAULT_OPENAI_BASE_URL
-    return raw
+    return (CFG.get("openai_base_url") or "").strip().rstrip("/")
 
 
 def is_configured() -> bool:

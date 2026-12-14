@@ -462,3 +462,22 @@ def test_openai_errors_limit_latch_and_midstream_drop(openai_env):
     assert err_ev == "error"
     assert err_payload["code"] == "result_unknown"
     assert err_payload["partial_received"] is True
+
+
+def test_openai_requires_explicit_base_url(tmp_path, monkeypatch):
+    monkeypatch.setenv("LITERATURE_LAB_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("LITERATURE_LAB_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_BASE_URL", "")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-only")
+    monkeypatch.setenv("OPENAI_MODEL", "")
+
+    config.reload_config()
+    openai_client.reset_state()
+    db.reset_conn()
+
+    try:
+        assert not hasattr(openai_client, "DEFAULT_OPENAI_BASE_URL")
+        assert openai_client.effective_base_url() == ""
+        assert openai_client.is_configured() is False
+    finally:
+        db.reset_conn()

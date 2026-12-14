@@ -2,9 +2,9 @@
 
 [English](../README.md) | 简体中文
 
-基于 [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab)（MIT 协议，固定基线提交 `5bb5220`）改造的自托管服务器版学术文献管理与 Markdown Wiki 应用，保留 FastAPI、SQLite（FTS5）、PyMuPDF 按页解析与本地项目 Wiki，加固服务端安全边界，并仅实现通用的**标准 OpenAI API 客户端**（`/v1/models`、`/v1/responses` 主链路与 `/v1/chat/completions` 回退，以及可选 `/v1/embeddings`）。本项目**不直接对接 OpenAI 官方接口或 OpenAI/ChatGPT 订阅**，仅按标准 OpenAI API 协议请求用户配置的端点；如需接入 OpenAI/ChatGPT 订阅，需要通过外部 **`llm-bridge`** 网关中转。不配置外部接口时，也可完全离线管理文献与本地检索。
+基于 [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab)（MIT 协议，固定基线提交 `5bb5220`）改造的自托管服务器版学术文献管理与 Markdown Wiki 应用，保留 FastAPI、SQLite（FTS5）、PyMuPDF 按页解析与本地项目 Wiki，加固服务端安全边界，并在保留原项目本地 Ollama 模式的同时，提供与厂商解耦的**标准 OpenAI API 客户端**（`/v1/models`、`/v1/responses` 主链路与 `/v1/chat/completions` 回退，以及可选 `/v1/embeddings`）。`OPENAI_BASE_URL` 不内置默认厂商地址：按协议可配置任意标准 OpenAI API 端点（理论上也兼容按量付费 API Key 端点），但本仓库实际开发与联调验证环境为自托管 **`llm-bridge`** 网关（未对 OpenAI 官方 API 做实测）。本项目不包含任何账号或 OAuth 登录逻辑，如需接入 **OpenAI/ChatGPT 订阅**，必须通过外部 **`llm-bridge`** 网关中转。不配置外部接口时，也可完全离线管理文献与本地检索。
 
-> **仓库范围说明**：本仓库仅提供标准 OpenAI API 客户端，不包含任何外部模型网关、OpenAI 订阅适配器或推理服务本身（如 `llm-bridge` 或 Ollama）。接入 OpenAI/ChatGPT 订阅需独立部署 `llm-bridge`。未配置外部接口时，PDF 管理、元数据查询/编辑与 SQLite 按页关键词检索依然可以完全离线运行。
+> **仓库范围说明**：本仓库仅提供与厂商解耦的标准 OpenAI API 客户端（并保留本地 Ollama 模式），不包含任何外部模型网关、OpenAI 订阅适配器或推理服务本身（如 `llm-bridge` 或 Ollama）。接入 OpenAI/ChatGPT 订阅需独立部署 `llm-bridge`。未配置外部接口时，PDF 管理、元数据查询/编辑与 SQLite 按页关键词检索依然可以完全离线运行。
 
 详细系统边界、接口契约与安全约束见 [ARCHITECTURE.zh-CN.md](ARCHITECTURE.zh-CN.md)。
 
