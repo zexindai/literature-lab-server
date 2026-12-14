@@ -139,7 +139,7 @@ function renderVectors() {
 async function queueVectors(paper) {
   const projectId = currentProject.id;
   const scope = paper ? "this paper" : "all papers in this project";
-  if (!confirm(`Send titles and missing passages from ${scope} to Google through gcp-llm-bridge for semantic indexing?`)) return;
+  if (!confirm(`Send titles and missing passages from ${scope} to your configured /v1/embeddings endpoint for semantic indexing?`)) return;
   const query = paper ? `?paper_id=${paper.id}` : "";
   const r = await api(`/api/projects/${projectId}/vectors${query}`, { method: "POST" });
   toast(`${r.queued} paper(s) queued for semantic indexing.`);
@@ -203,10 +203,10 @@ async function queueWiki(paper = null, all = false) {
   const retry = paper?.wiki_status === "unknown";
   const status = await api("/api/status");
   if (currentProject?.id !== projectId || dialog.open) return;
-  if (!status.generation_ready) return toast(status.subscription?.guidance || "Check model settings before building.", 6000);
+  if (!status.generation_ready) return toast(status.openai?.guidance || "Check model settings before building.", 6000);
   $("#build-title").textContent = paper ? "Build wiki for one paper" : all ? "Rebuild all papers" : "Build wiki for pending papers";
-  $("#build-notice").textContent = status.provider === "subscription"
-    ? `Using ${status.model}. Extracted PDF text, metadata and relevant wiki content will be sent to OpenAI using your ChatGPT subscription.`
+  $("#build-notice").textContent = status.provider === "openai"
+    ? `Using ${status.model} via OpenAI API. Extracted PDF text, metadata and relevant wiki content will be sent to your configured endpoint.`
     : `Using ${status.model} via Ollama.`;
   $("#build-warning").hidden = !retry;
   $("#build-submit").textContent = retry ? "Retry this paper" : "Build wiki";
@@ -241,8 +241,8 @@ async function runPassageSearch(assisted = false, hybrid = false) {
   $("#passage-search-clear").hidden = false;
   const path = `/api/projects/${currentProject.id}/search`;
   box.hidden = false;
-  box.textContent = assisted ? "Expanding the query and ranking PDF passages with ChatGPT…" :
-    hybrid ? "Combining Gemini and keyword matches…" : "Searching pages…";
+  box.textContent = assisted ? "Expanding the query and ranking PDF passages with AI…" :
+    hybrid ? "Combining semantic and keyword matches…" : "Searching pages…";
   if (assisted) $("#search-assisted").disabled = true;
   if (hybrid) $("#search-hybrid").disabled = true;
   let r;
@@ -1264,32 +1264,35 @@ async function poll() {
       else if (!s.model_available) { dot.className = "dot warn"; textEl.textContent = `Model ${s.model} not found`; }
       else { dot.className = "dot ok"; textEl.textContent = `${s.model} ready`; }
     } else {
-      const sub = s.subscription || {};
-      if (!sub.service_online) { dot.className = "dot warn"; textEl.textContent = "Subscription offline · Local mode"; }
-      else if (sub.connection === "reauth_required") { dot.className = "dot bad"; textEl.textContent = "Subscription · Reauth required"; }
-      else if (sub.connection !== "connected") { dot.className = "dot warn"; textEl.textContent = `Subscription: ${sub.connection || "disconnected"}`; }
-      else if (!sub.plan_authorized) { dot.className = "dot warn"; textEl.textContent = "Subscription not authorized"; }
-      else if (sub.usage_paused) { dot.className = "dot warn"; textEl.textContent = "Subscription · Usage limit paused"; }
-      else if (sub.pause_reason) { dot.className = "dot warn"; textEl.textContent = `Paused: ${sub.pause_reason}`; }
-      else if (!s.model) { dot.className = "dot warn"; textEl.textContent = "Subscription · Select model"; }
-      else if (sub.model_valid === false) { dot.className = "dot warn"; textEl.textContent = "Subscription · Re-select model"; }
-      else { dot.className = "dot ok"; textEl.textContent = `Subscription · ${s.model}`; }
+      const oa = s.openai || {};
+      if (!oa.configured) { dot.className = "dot warn"; textEl.textContent = "OpenAI API not configured · Local mode"; }
+      else if (oa.usage_paused) { dot.className = "dot warn"; textEl.textContent = "OpenAI · Usage limit paused"; }
+      else if (!s.model) { dot.className = "dot warn"; textEl.textContent = "OpenAI · Select or enter model"; }
+      else if (oa.last_error) { dot.className = "dot warn"; textEl.textContent = "OpenAI · Attention needed"; }
+      else { dot.className = "dot ok"; textEl.textContent = `OpenAI · ${s.model}`; }
     }
-    const subscription = s.provider === "subscription";
-    $("#search-assisted").hidden = $("#search-notice").hidden = $("#expand-option").hidden = !subscription;
-    $("#ask-notice").textContent = subscription
-      ? `Ask sends your question, relevant excerpts and recent context to OpenAI via ${s.model || "your selected model"}.`
-      : `Ask uses ${s.model} via Ollama.`;
+    const isOpenAI = s.provider === "openai";
+    $("#search-assisted").hidden = $("#search-notice").hidden = $("#expand-option").hidden = !isOpenAI;
+    if (isOpenAI) {
+      $("#sub-open-btn").textContent = "OpenAI model & status…";
+      $("#search-assisted").textContent = "AI search & rank";
+      $("#search-notice-text").textContent = "Your selected OpenAI model expands the query and ranks up to 16 local passages (up to two API requests).";
+      $("#expand-option-text").textContent = "Expand PDF search with AI (+1 request)";
+      $("#ask-notice").textContent = `Ask sends your question, relevant excerpts and recent context to your OpenAI API endpoint via ${s.model || "your selected model"}.`;
+    } else {
+      $("#sub-open-btn").textContent = "Model & status…";
+      $("#ask-notice").textContent = `Ask uses ${s.model} via Ollama.`;
+    }
     const emb = s.embedding || {};
-    bridgeEnabled = emb.provider === "gcp-llm-bridge" && emb.configured;
+    bridgeEnabled = emb.provider === "openai" && emb.configured;
     renderVectors();
-    $("#search-text").textContent = emb.provider === "gcp-llm-bridge"
+    $("#search-text").textContent = emb.provider === "openai"
       ? emb.error || `${emb.model.replace("google/", "")} · ${emb.dimensions}d · ${emb.ready ? "connected" : "configured"}`
       : emb.mode === "hybrid" ? "Local hybrid search ready" : "Local keyword search ready";
     const parts = [];
     if (s.metadata_queue) parts.push(`${s.metadata_queue} awaiting metadata`);
     if (s.wiki_current) parts.push(`Wiki: ${s.wiki_current.step || "working"} (“${s.wiki_current.title.slice(0, 40)}”)`);
-    if (s.wiki_paused) parts.push(`${s.wiki_paused} paused · see subscription settings`);
+    if (s.wiki_paused) parts.push(`${s.wiki_paused} paused · check model & status`);
     if (s.wiki_queue > 1) parts.push(`${s.wiki_queue - 1} more queued`);
     if (s.index_queue) parts.push(`Search index: ${s.index_step || "working"}${s.index_queue > 1 ? ` (+${s.index_queue - 1})` : ""}`);
     if (s.vector_queue) parts.push(s.vector_step || "Building semantic index…");
@@ -1306,58 +1309,70 @@ async function poll() {
     lastBusy = busy;
   } catch { $("#ollama-dot").className = "dot bad"; $("#ollama-text").textContent = "App server not reachable"; }
 }
-// ---------------------------------------------------------------- subscription dialog
+// ---------------------------------------------------------------- provider & model dialog
+let activeDialogProvider = "openai";
+
 function renderSubscriptionDialog(s) {
-  const sub = s.subscription || {};
+  activeDialogProvider = s.provider || "openai";
+  const oa = s.openai || {};
   const card = $("#sub-status-card");
   let cls = "warn";
   let title = "Local Ollama mode active";
-  let detail = "Switch llm_provider to 'subscription' in config to use ChatGPT subscription.";
+  let detail = "Set LITERATURE_LAB_LLM_PROVIDER to 'openai' to use the Standard OpenAI API.";
 
-  if (s.provider === "subscription") {
-    detail = sub.guidance || "";
-    if (!sub.service_online) {
+  const customRow = $("#sub-custom-model-row");
+  const customInput = $("#sub-model-custom");
+  const noticeEl = $("#sub-privacy-notice");
+  const sel = $("#sub-model-select");
+  const refreshBtn = $("#sub-refresh-models");
+  const saveBtn = $("#sub-save-model");
+  const testBtn = $("#sub-test-run");
+
+  if (s.provider === "openai") {
+    $("#sub-dialog-title").textContent = "OpenAI API & Model";
+    customRow.hidden = false;
+    customInput.value = s.model || "";
+    sel.disabled = refreshBtn.disabled = saveBtn.disabled = !oa.configured;
+    testBtn.disabled = !(oa.configured && !oa.usage_paused && s.model);
+    noticeEl.innerHTML =
+      "<b>Endpoint &amp; privacy notice:</b> Selected excerpts, questions, or wiki text are sent to your configured " +
+      "<code>OPENAI_BASE_URL</code>. API keys remain on the server in <code>.env</code> and are never exposed to the browser.";
+    detail = oa.guidance || "";
+    if (!oa.configured) {
       cls = "warn";
-      title = "chatgpt-oauth service offline";
-    } else if (sub.connection === "reauth_required") {
-      cls = "bad";
-      title = "Re-authorization required";
-    } else if (sub.connection !== "connected") {
+      title = "OpenAI API not configured";
+    } else if (oa.usage_paused) {
       cls = "warn";
-      title = `Not connected (${sub.connection || "disconnected"})`;
-    } else if (!sub.plan_authorized) {
-      cls = "bad";
-      title = "Signed in without subscription authorization";
-    } else if (sub.usage_paused) {
+      title = "Paused: usage limit reached";
+    } else if (oa.last_error) {
       cls = "warn";
-      title = "Paused: subscription usage limit reached";
-    } else if (sub.pause_reason) {
+      title = "Last OpenAI request reported an error";
+      detail = oa.last_error;
+    } else if (!s.model) {
       cls = "warn";
-      title = `Paused (${sub.pause_reason})`;
+      title = `Configured (${oa.base_url}) · Choose or enter a model`;
     } else {
       cls = "ok";
-      title = s.model ? `Connected · Selected model: ${s.model}` : "Connected · Choose a model below";
+      title = `Configured (${oa.base_url}) · Model: ${s.model}`;
     }
+  } else {
+    $("#sub-dialog-title").textContent = "Local Ollama Mode";
+    customRow.hidden = true;
+    sel.disabled = refreshBtn.disabled = saveBtn.disabled = testBtn.disabled = true;
+    noticeEl.innerHTML = "<b>Local mode:</b> Using local Ollama configured via <code>config.json</code> or environment variables.";
   }
+
   card.className = `sub-card ${cls}`;
   $("#sub-status-title").innerHTML = `<b>${esc(title)}</b>`;
   $("#sub-status-detail").textContent = detail;
-  $("#sub-resume-btn").hidden = !(s.wiki_paused || sub.usage_paused);
+  $("#sub-resume-btn").hidden = !(s.wiki_paused || (s.provider === "openai" && oa.usage_paused));
   $("#sub-resume-btn").textContent = s.wiki_paused
     ? `Resume ${s.wiki_paused} paused job(s) across all projects` : "Resume after checking usage";
-  if (sub.usage_help_url) $("#sub-usage-link").href = sub.usage_help_url;
 
   const warn = $("#sub-model-warn");
-  if (s.provider === "subscription" && sub.service_online && sub.connection === "connected" && sub.plan_authorized) {
-    if (sub.model_valid === false) {
-      warn.textContent = `Saved model "${sub.selected_model}" is unavailable for this account. Select an available model.`;
-      warn.hidden = false;
-    } else if (!sub.selected_model) {
-      warn.textContent = "Select and save a model before running AI tasks.";
-      warn.hidden = false;
-    } else {
-      warn.hidden = true;
-    }
+  if (s.provider === "openai" && oa.configured && !oa.selected_model) {
+    warn.textContent = "Select a model or enter a model ID below before running AI tasks.";
+    warn.hidden = false;
   } else {
     warn.hidden = true;
   }
@@ -1365,16 +1380,23 @@ function renderSubscriptionDialog(s) {
 
 async function loadSubscriptionModels() {
   const sel = $("#sub-model-select");
+  const customInput = $("#sub-model-custom");
   const warn = $("#sub-model-warn");
   $("#sub-refresh-models").disabled = true;
   try {
-    const r = await api("/api/subscription/models");
+    const r = await api("/api/llm/models");
     const opts = [`<option value="">-- Select a model --</option>`].concat(
       (r.models || []).map((m) => `<option value="${esc(m.slug)}">${esc(m.display_name)} (${esc(m.slug)})</option>`)
     );
     sel.innerHTML = opts.join("");
-    if (r.selected_valid && r.selected_model) {
+    if (activeDialogProvider === "openai" && r.selected_model) {
+      customInput.value = r.selected_model;
+    }
+    if (r.selected_valid && r.selected_model && (r.models || []).some((m) => m.slug === r.selected_model)) {
       sel.value = r.selected_model;
+      warn.hidden = true;
+    } else if (activeDialogProvider === "openai" && r.selected_model) {
+      sel.value = "";
       warn.hidden = true;
     } else {
       sel.value = "";
@@ -1391,11 +1413,17 @@ async function loadSubscriptionModels() {
   }
 }
 
+$("#sub-model-select").onchange = () => {
+  if (activeDialogProvider === "openai" && $("#sub-model-select").value) {
+    $("#sub-model-custom").value = $("#sub-model-select").value;
+  }
+};
+
 async function loadSubscriptionUsage() {
   const sumEl = $("#sub-usage-summary");
   const listEl = $("#sub-usage-recent");
   try {
-    const d = await api("/api/subscription/usage?limit=8");
+    const d = await api("/api/llm/usage?limit=8");
     const t = d.totals || {};
     const h = d.last_24h || {};
     sumEl.textContent = `24h: ${h.requests || 0} req (${h.total_tokens || 0} tok) · Total: ${t.requests || 0} req (${t.total_tokens || 0} tok)`;
@@ -1406,7 +1434,7 @@ async function loadSubscriptionUsage() {
           const ts = (r.created_at || "").replace("T", " ").replace("+00:00", "Z");
           return `<div class="sub-usage-row"><span><b>${esc(r.task_type)}</b> · ${esc(r.model || "-")}</span><span class="muted">${esc(u)} · ${esc(ts)}</span></div>`;
         }).join("")
-      : `<div class="muted">No recorded subscription requests yet.</div>`;
+      : `<div class="muted">No recorded model requests yet.</div>`;
   } catch {
     sumEl.textContent = "Unavailable";
     listEl.innerHTML = "";
@@ -1420,8 +1448,8 @@ $("#sub-open-btn").onclick = async () => {
   try {
     const [s] = await Promise.all([api("/api/status"), loadSubscriptionUsage()]);
     renderSubscriptionDialog(s);
-    if (s.provider === "subscription" && s.subscription?.service_online && s.subscription?.connection === "connected" && s.subscription?.plan_authorized) {
-      await loadSubscriptionModels();
+    if (s.provider === "openai" && s.openai?.configured) {
+      await loadSubscriptionModels().catch(() => {});
     }
   } catch (e) {
     toast(e.message);
@@ -1434,11 +1462,11 @@ $("#sub-refresh-models").onclick = async () => {
 };
 
 $("#sub-save-model").onclick = async () => {
-  const model = $("#sub-model-select").value.trim();
-  if (!model) return toast("Select a model first");
+  const model = (activeDialogProvider === "openai" ? $("#sub-model-custom").value.trim() : "") || $("#sub-model-select").value.trim();
+  if (!model) return toast("Select or enter a model ID first");
   $("#sub-save-model").disabled = true;
   try {
-    await api("/api/subscription/model", { method: "PUT", body: { model } });
+    await api("/api/llm/model", { method: "PUT", body: { model } });
     toast(`Saved model: ${model}`);
     const s = await api("/api/status");
     renderSubscriptionDialog(s);
@@ -1454,7 +1482,7 @@ $("#sub-save-model").onclick = async () => {
 $("#sub-resume-btn").onclick = async () => {
   $("#sub-resume-btn").disabled = true;
   try {
-    const s = await api("/api/subscription/resume", { method: "POST" });
+    const s = await api("/api/llm/resume", { method: "POST" });
     renderSubscriptionDialog(s);
     await poll();
     if (currentProject) await loadPapers();
@@ -1478,7 +1506,7 @@ $("#sub-test-run").onclick = async () => {
   let text = "";
   let sawTerminal = false;
   try {
-    const resp = await fetch("/api/subscription/test-stream", {
+    const resp = await fetch("/api/llm/test-stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ prompt }),

@@ -1,8 +1,8 @@
-# Literature Lab 架构与订阅接入设计
+# Literature Lab 架构与接口设计
 
 **定位**　个人自托管学术文献管理与 Markdown Wiki 服务
 
-以 [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab) 为基础，保留 FastAPI、SQLite、PDF 解析、页码检索和 Markdown Wiki。上传和整理文献默认在本地完成。用户选定任务后，应用可通过独立的 ChatGPT OAuth 服务（`chatgpt-oauth`）请求文本生成，并可按需接入 OpenAI 兼容的远程向量网关（如 `gcp-llm-bridge` 使用 `POST /v1/embeddings`）构建语义索引。
+以 [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab) 为基础，保留 FastAPI、SQLite、PDF 解析、页码检索和 Markdown Wiki。上传和整理文献默认在本地完成。需要文本生成或语义向量时，应用通过**标准 OpenAI HTTP API**（`/v1/models`、`/v1/responses` 与 `/v1/chat/completions` 回退，以及可选 `/v1/embeddings`）连接 OpenAI 官方服务、`llm-bridge` 或其他兼容端点，同时保留可选的本地 Ollama 模式。
 
 ## 1. 系统边界
 
@@ -14,7 +14,7 @@ flowchart LR
     P -->|"可选 DOI 或标题"| C["Crossref"]
     P --> D["本地 PDF 与 SQLite"]
     D -->|"可选批处理"| V["向量队列 · app/embeddings.py"]
-    V <-->|"HTTP /v1/embeddings"| E["独立向量网关（gcp-llm-bridge）"]
+    V <-->|"HTTP/HTTPS /v1/embeddings"| E["标准 OpenAI 向量端点"]
     D --> R["按页检索 · SQLite FTS5 + 可选 RRF 混合"]
     R <-->|"可选语义召回"| V
     R <-->|"用户启用扩词或排序"| A
@@ -22,90 +22,78 @@ flowchart LR
     L -->|"用户主动发起"| J
     J <-->|"检查点、引用与用量"| D
     J -->|"校验通过后写入"| W["Markdown Wiki"]
-    J <--> A["订阅适配器"]
-    A <-->|"Unix 套接字"| G["独立 chatgpt-oauth 服务"]
+    J <--> A["OpenAI 客户端 · app/openai_client.py"]
+    A <-->|"HTTP/HTTPS /v1/responses 或 /chat/completions"| G["OpenAI API / llm-bridge"]
 ```
 
-- **浏览器**只访问应用界面和官方登录页。ChatGPT 授权决定能否使用订阅，Literature Lab 的访问权限在反向代理层单独控制。应用本身不内置账号系统，也不在前端做密码校验；进程仅绑定宿主机 `127.0.0.1:8765`，日常通过 HTTPS 反向代理（如 Nginx）在反代层统一完成认证（如 `auth_basic` + bcrypt 密码文件，或 `auth_request` 对接轻量自托管认证网关），统一保护全部页面与 API 路由，无需 SSH 隧道；禁止未认证直接暴露，也禁止通过应用反代暴露 `chatgpt-oauth` 套接字或授权管理入口。
-- **Literature Lab**负责解析、检索、组装上下文、校验引用和保存成果。PDF、索引与任务记录归应用管理。推理进程不挂载文献库。
-- **订阅适配器**负责把本项目的请求转换为通用文本请求。凭证、身份验证、刷新和撤销均由外部服务管理。本项目不读取 OAuth 令牌，也不要求浏览器粘贴令牌。授权通过独立 `chatgpt-oauth` 服务端按需启动的局域网 HTTPS 授权入口完成。
-- **外部向量网关（可选）**用于卸载语义嵌入计算。归一化后的向量存储在应用本地 SQLite 的 `passage_vectors` 表中；上游 Google API 密钥仅保存在网关服务端。该通道完全独立于 `chatgpt-oauth` 订阅额度与暂停状态；未配置或网关不可达时，应用自动回退为纯本地 SQLite 关键词检索。
+- **浏览器**只访问 Literature Lab 应用本身，不直接接触上游 API 密钥。应用不内置多用户账号体系，也不在前端做密码校验；进程仅绑定宿主机回环地址 `127.0.0.1:8765`，对外统一由宿主机 HTTPS 反向代理完成认证（例如 Nginx `auth_basic` + bcrypt 密码文件），并剥离透传的 `Authorization` 请求头；禁止未认证直接暴露后端端口。
+- **Literature Lab**负责 PDF 解析、本地检索、上下文组装、引用校验、Wiki 检查点持久化与成果保存；上游模型服务端不挂载文献库。
+- **标准 OpenAI 文本客户端（`app/openai_client.py`）**：API 密钥（`OPENAI_API_KEY`）仅留在宿主机 `.env` 或容器环境变量中，绝不返回给前端或写入 `/api/status`；默认使用 `httpx.Client(trust_env=False, follow_redirects=False)` 禁止代理与重定向泄露凭据。未配置有效地址或密钥（回环测试地址除外）时，所有读写浏览、导入与关键词检索均可离线运行。
+- **独立向量通道（`app/embeddings.py`，可选）**：归一化后的向量存储在应用本地 SQLite `passage_vectors` 表中；可通过 `OPENAI_EMBEDDING_*` 单独指定向量端点的 URL、密钥与模型，完全独立于文本生成通道的限流或暂停状态；未配置或端点不可达时自动降级回纯本地 SQLite 关键词检索。
 
-## 2. 对接外部服务
+## 2. 外部接口协议
 
-以独立 `chatgpt-oauth` 服务的 HTTP-over-Unix-Socket 接口契约为准。应用后端通过 HTTPX 连接 `/run/chatgpt-oauth/app.sock`。前端仍访问本项目的 FastAPI。
+### 2.1 标准 OpenAI 文本生成（`app/openai_client.py`）
 
 | 外部接口 | 本项目的使用方式 |
 |---|---|
-| `GET /healthz` | 判断服务是否在线。外部服务停机时仍允许导入、浏览、检索及导出 |
-| `GET /v1/status` | 区分未连接、已登录但未授权订阅、需要重新授权和额度暂停 |
-| `GET /v1/models` | 模型选择器展示账号可见模型，保存用户选定的 slug，切换账号后重新校验 |
-| `POST /v1/generate` | 每次发送一个文本请求。模型任务、论文 ID、JSON Schema 和任务进度均由本应用管理 |
+| `GET /v1/models` | 拉取模型清单并自动过滤 `embedding` 模型，展示供选模；也支持人工填写任意合规模型 ID |
+| `POST /v1/responses` | **主链路**：提交 `model`、`instructions`、`input`、`store: false`、`stream: true`；接收标准 SSE `response.output_text.delta` 与 `response.completed` |
+| `POST /v1/chat/completions` | **兼容回退**：仅当 `/v1/responses` 在建流前返回 `404`/`405`/`501` 或 `400 unsupported_protocol` 时自动单次回退；请求 `stream: true` 与 `stream_options.include_usage`（若首包被拒 `400`/`422` 则单次回退关闭 `stream_options`） |
 
-**远程语义向量与混合检索（可选）**　向量索引由独立后台队列 `vector_q` 执行，通过 `app/embeddings.py` 按每批 `8` 段调用远程 `/v1/embeddings`，并将每批结果独立提交到本地 `passage_vectors` 表；失败或进程重启后，未完成任务的论文会在启动恢复时标记为 `paused`，可通过 `POST /api/projects/{id}/vectors` 增量续传缺失段落。检索链路按入口区分：`GET /api/projects/{id}/search` 仅查询本地 SQLite FTS5 与子串索引；`POST /api/projects/{id}/search/hybrid` 使用倒数排序融合（RRF）合并本地关键词命中与远程向量近邻结果；`POST /api/projects/{id}/search/assisted` 支持可选结合语义检索与 ChatGPT 扩词，再交由模型重排至多 16 条候选并校验返回至多 12 条原文；`POST /api/projects/{id}/ask` 同时提供 `semantic` 与 `assisted` 开关，仅沿用相同来源模式、论文与笔记范围下最近两轮对话历史。
-- Wiki 步骤按论文、步骤名、模型、提供方、输入和 Schema 复用已校验结果。检查点保存在本地 SQLite，成功完成后清理。暂停、失败和结果未知时保留，以便显式恢复。生成全部成功且文件未被修改后逐页原子替换。多个文件之间没有跨文件事务。
+- **SSE 流控与断流保护**：仅在收到终态确认事件（Responses 的 `response.completed` 或 Chat Completions 的 `[DONE]` / 非空 `finish_reason`）后才认定输出完整并落库。若流前错误或流中返回 `subscription_sharing_usage_limit_exceeded` / `action=manage_usage`，应用会在本地锁存暂停状态，待用户在 **OpenAI model & status…**（`POST /api/llm/resume`）确认后才放行新请求。若收到部分增量后无终态断流或发生网络错误，严格标记为 `result_unknown`（`partial_received=true`），绝不覆写既有 Wiki，也不自动重放。
+- **结构化输出校验**：结构化分析请求在系统指令中给出紧凑 JSON Schema 约束，不强制要求所有代理都支持 `response_format: json_schema`；收到完整文本后由应用端按防重复键的 `parse_json` 与 `Draft202012Validator` 严格校验，单次尝试失败即停止，不静默重试消耗额度。
+- **Token 用量统计**：同时兼容 Responses API（`input_tokens` / `output_tokens` / `total_tokens` / `input_tokens_details.cached_tokens` / `output_tokens_details.reasoning_tokens`）与 Chat Completions（`prompt_tokens` / `completion_tokens` / `prompt_tokens_details` / `completion_tokens_details`），统一归一化并持久化至 `subscription_usage` 表及 `chats.usage`，通过 `GET /api/llm/usage` 和 `GET /api/status` 返回汇总。
 
-**问答示例**　把来源编号映射到本地 PDF 页码，只提交必要段落。下一次请求使用新的请求 ID。
+### 2.2 远程语义向量与混合检索（`app/embeddings.py`，可选）
 
-```json
-{
-  "request_id": "018e169c-3c7b-4a14-88e0-33e9248a7b13",
-  "model": "<selected-slug>",
-  "instructions": "仅依据给出的段落回答，引用对应编号。资料不足时明确说明。",
-  "input": [
-    {"role": "user", "content": "[1] 示例论文第 8 页：样本期为 2010 至 2019 年。\n问题：样本期是哪几年？"}
-  ],
-  "output": "text"
-}
-```
-
-适配器将系统要求归入 `instructions`，仅将所需的对话历史与用户内容放入 `input`。不透传 Ollama 参数。首版统一使用 `output=text`，结构化分析在指令中明确字段约束，应用收到完整文本后按本地 Schema 验证。解析失败时保留原 Wiki，提示人工复核或重试。单次请求需控制在 `chatgpt-oauth` 默认负载上限内（请求体 `768 KiB`、最多 `64` 条消息、`instructions` 不超过 `32,768` 字符、总文本不超过 `200,000` 字符，超限返回 `413 payload_too_large` 须先分段；可在服务端按实例调整安全区间内的上限）。
-
-按请求 ID 拼接 SSE `delta` 的 `text`，只在 `done` 后提交完整结果。处理 HTTP 非成功响应和流中 `error` 两类错误，读取响应头 `X-Upstream-Request-Id` 或终态事件（`done`/`error`）/流前错误体中的脱敏 `upstream_request_id` 记入审计日志，并从 `done` 事件抽取脱敏 token 用量（`input_tokens`、`output_tokens`、`total_tokens`、`cached_tokens`、`reasoning_tokens`）持久化到 `subscription_usage` 表及问答记录的 `chats.usage`，通过 `GET /api/subscription/usage` 与 `GET /api/status` 返回汇总和近期记录。收到部分文本后断流且无终态时，标记结果未知。
+- 向量索引由独立后台队列 `vector_q` 执行，每批 `8` 段调用 `POST /v1/embeddings`（支持 `google/gemini-embedding-2`、`google/gemini-embedding-001` 等模型及维度配置，并兼容标准 `text-embedding-3-small` / `text-embedding-3-large`），每完成一批即独立提交写入 `passage_vectors`；中断后启动恢复时标记为 `paused`，可通过 `POST /api/projects/{id}/vectors` 增量续传缺失段落。
+- 检索入口职责清晰分离：
+  - `GET /api/projects/{id}/search`：纯本地 SQLite FTS5 + 中文/短语子串检索。
+  - `POST /api/projects/{id}/search/hybrid`：使用倒数排序融合（RRF）合并本地关键词命中与远程向量近邻结果。
+  - `POST /api/projects/{id}/search/assisted`：可选结合语义检索与 AI 扩词（最多 6 个中英文检索词），再交由模型从最多 16 条本地候选中重排并校验返回最多 12 条原文；若无候选则跳过重排调用。
+  - `POST /api/projects/{id}/ask`：同时提供 `semantic` 与 `assisted` 开关，仅沿用相同来源模式、论文与笔记范围下最近两轮对话历史；笔记需同时标记为来源且勾选 `include_notes`。
 
 ## 3. 上游模块改造
 
 | 上游模块 | 改造说明 |
 |---|---|
-| [app/llm.py](https://github.com/DriesFaems/literature_lab/blob/main/app/llm.py)（新增 `app/subscription.py`、`app/errors.py`） | 保留 chat、chat_json、chat_page 调用方式。增加订阅适配器与统一错误/审计日志，映射消息、进度及 `usage`；生成服务与向量服务状态分离检查 |
-| [app/metadata.py](https://github.com/DriesFaems/literature_lab/blob/main/app/metadata.py) | 保留 PDF 属性及可选 Crossref 查询。DOI 匹配失败时默认转人工确认，避免自动发送论文前两页 |
-| [app/retrieval.py](https://github.com/DriesFaems/literature_lab/blob/main/app/retrieval.py)（新增 `app/embeddings.py`） | 保留本地 FTS5 与中文/短语回退检索；新增可选远程向量索引与 RRF 混合检索，网关未配置或不可用时自动降级。问答校验引用编号范围并与当前来源范围隔离历史 |
-| [app/worker.py](https://github.com/DriesFaems/literature_lab/blob/main/app/worker.py) 与 [app/wiki.py](https://github.com/DriesFaems/literature_lab/blob/main/app/wiki.py)（新增 `app/steps.py`） | 初始配置设为 `auto_ingest=false`，新增独立向量队列 `vector_q`。用户手动发起分析，按论文和步骤记录检查点与输入摘要；长文分段处理，概念与综述更新为可选批处理 |
-| [app/static/app.js](https://github.com/DriesFaems/literature_lab/blob/main/app/static/app.js) | 自动推荐问题改为点击触发。展示当前模型、混合检索开关、token 用量摘要、暂停原因以及重连/恢复指引 |
+| [app/llm.py](https://github.com/DriesFaems/literature_lab/blob/main/app/llm.py)（新增 `app/openai_client.py`、`app/errors.py`） | 保留 `chat`、`chat_json`、`chat_page` 统一调用界面；将原外部生成重构为标准 OpenAI API 客户端与脱敏错误/审计事件，并与检索状态隔离 |
+| [app/metadata.py](https://github.com/DriesFaems/literature_lab/blob/main/app/metadata.py) | 保留 PDF 属性及可选 Crossref 查询；DOI 匹配失败时默认转人工确认，不自动发送论文前两页 |
+| [app/retrieval.py](https://github.com/DriesFaems/literature_lab/blob/main/app/retrieval.py)（新增 `app/embeddings.py`） | 保留本地 FTS5 与中文/短语回退检索；新增可选远程 `/v1/embeddings` 索引与 RRF 混合检索，未配置或故障时自动降级。问答强制校验返回引用编号并按来源范围隔离历史 |
+| [app/worker.py](https://github.com/DriesFaems/literature_lab/blob/main/app/worker.py) 与 [app/wiki.py](https://github.com/DriesFaems/literature_lab/blob/main/app/wiki.py)（新增 `app/steps.py`） | 初始配置设为 `auto_ingest=false`，新增独立向量队列 `vector_q`；用户手动发起 Wiki 分析，长文分段提交并按论文与步骤哈希复用检查点；概念与综述更新设为可选批处理 |
+| [app/static/app.js](https://github.com/DriesFaems/literature_lab/blob/main/app/static/app.js) | 自动推荐问题改为点击触发；展示 OpenAI 端点状态、混合检索开关、token 用量摘要、暂停原因及恢复指引 |
 
-### 用户实际看到的流程
+### 用户流程
 
-1. **整理文献**　上传 PDF 后完成本地解析和索引；勾选语义索引或在配置好 `gcp-llm-bridge` 后手动触发向量入库时，通过独立向量队列分批嵌入段落（不受 ChatGPT 订阅额度状态影响）。启用 Crossref 时仅发送 DOI 或标题。打开项目、浏览文献和关键词重索引均不发起外部推理。
-2. **发起分析**　用户选中论文或段落，界面说明将发送的数据范围。问答与 Wiki 分析分开选择。长文需要分段处理或明确标出省略区间，避免将截断内容当成全文。
-3. **确认成果**　应用校验格式及引用编号后保存。编号存在只能证明来源可定位，结论是否忠于原文仍须人工复核。论文中的文字作为待分析资料，禁止据此调用本地工具。
-4. **中断后恢复**　应用在 SQLite 中记录任务、步骤、输入摘要值、模型、提示模板版本和状态。复用已成功且输入未变化的步骤。未知结果由用户决定是否重试，重复请求可能再次消耗额度。
+1. **整理文献**　上传 PDF 后完成本地解析和分页索引；启用语义向量时由独立队列分批调用 `/v1/embeddings` 入库（不受生成通道限流影响）。启用 Crossref 时仅发送 DOI 或标题。打开项目、浏览文献和关键词重索引均不触发外部推理。
+2. **发起分析**　用户明确选中论文或范围后触发问答或 Wiki 生成，界面提示实际发送数据与提供方。长文按上限分段处理并记录页码覆盖范围。
+3. **确认成果**　应用校验 JSON Schema 与引用编号后才允许写入 Wiki 或对话记录，引用按钮可直接定位原文 PDF 页码供人工复核。
+4. **中断后恢复**　SQLite 在 `wiki_steps` 中记录步骤、输入摘要与结果；因限流或限额暂停的任务在确认恢复后自动跳过已完成且输入未变的步骤。标记为 `result_unknown` 的任务须由单篇详情显式确认后才重试。
 
 ## 4. 任务调度、用量和隐私
 
-首版只提交一个在途请求，交互问答优先于尚未开始的批处理。每项任务独立记录排队、运行、完成、暂停、失败或结果未知。发起请求前持久化步骤及请求 ID，进程重启后将未确认结束的在途请求转为结果未知。
+通过 `PriorityGate` 协调并发调度：同一时刻最多执行一个分析/问答任务轮次，交互式问答（`/ask`、`/search/assisted`）优先于尚未开始的批处理 Wiki 步骤；遇到上游明确拒载（`busy`）时释放调度权并做有界退避重试（最多 3 次），仍繁忙则暂停队列等待手动恢复。
 
-| 服务反馈 | 应用行为 |
+| 上游反馈 | 应用行为 |
 |---|---|
-| 未授权或需要重新授权 | 暂停生成，指引管理员在 `chatgpt-oauth` 服务端按需启动 `authorize` 完成浏览器首次授权或重连，不自动循环登录 |
-| `busy` | 后台步骤被明确拒绝且未收到部分结果时，释放执行权，最多等待重试两次，仍繁忙则暂停 |
-| `manage_usage` | 暂停新请求并保留队列。引导用户查看 ChatGPT 用量，用户确认后恢复 |
-| `retry_later` | 暂停当前步骤，避免叠加服务端重试 |
-| `result_unknown` 或无终态断流 | 不覆盖已有成果，不自动重放。提示用户再次运行可能重复消耗额度 |
+| `401` / `403` 认证或权限错误 | 记录脱敏状态并提示检查 `OPENAI_API_KEY` 与网关权限，绝不透传上游响应体或密钥 |
+| `busy`（HTTP `409`） | 流前退避重试有上限，超过上限则暂停队列 |
+| `manage_usage` / 订阅限额 | 本地锁存暂停标记并暂停批处理队列，提示检查账户额度并在界面确认恢复 |
+| `429` 限流 / `5xx` 不可用 | 暂停当前批处理队列并保留已完成步骤检查点，待恢复后继续 |
+| `result_unknown` 或无终态断流 | 不覆盖既有页面，不自动重放，标记为需人工确认后决定是否重试 |
 
-**用量设置**　建议在 ChatGPT 设置中为应用设置周上限，并关闭额度耗尽后使用额外点数的授权。应用无法保证账号侧的扣费偏好。不同应用之间没有独立赠送的额度。参见[订阅与用量控制](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites)。
-
-**日志与隐私**　仅记录请求 ID、任务类型、模型、耗时、上游请求 ID、状态、脱敏错误码以及 `subscription_usage` / `chats.usage` / stderr 审计事件中的 token 计数（仅整数字段，绝不记录提示词、论文正文或回答文本）。禁止记录授权 URL、回调参数和凭证，并已关闭原应用对失败原文的诊断日志。启用订阅推理会把所选段落或正文发送给 OpenAI（`store: false` 不代表离线）；启用远程向量网关时，构建索引会发送论文标题与切分段落，混合检索会发送当前查询文本，而 `Search pages` 始终只在本地执行。受限材料请保留在纯本地模式处理。
+**日志与隐私**　仅在 stderr 审计日志与数据库用量表中记录请求 ID、任务类型、模型、耗时、脱敏上游请求 ID、状态、错误码和整型 token 计数，绝不记录提示词、论文正文、回答文本、URL 凭据或 API 密钥，且已移除原应用对失败原文的诊断文件输出。启用远程 OpenAI 生成或向量接口时，所选论文段落、标题或问题会发送至配置端点；涉密或受限材料请保留在纯本地关键词模式处理。
 
 ## 5. 部署与恢复
 
-| 资源 | Literature Lab | chatgpt-oauth |
+| 资源 | Literature Lab 容器 | 外部模型/向量服务（如 `llm-bridge`） |
 |---|---|---|
-| 宿主机端口 | 仅回环地址 8765（经 HTTPS 反代层认证提供 Web 访问） | 无 |
-| 业务套接字目录 | 只读挂载，可连接本应用套接字 | 读写，专属应用组，套接字权限 0660 |
-| 凭证卷、管理套接字 | 不挂载 | 专属非 root 用户，持久化凭证卷，管理套接字仅进程属主可访问 |
-| 文献数据卷 | 读写，纳入常规备份 | 不挂载 |
-| 外部依赖 | 可选 Crossref、可选 `gcp-llm-bridge` 向量网关（或本地 Ollama 向量模型） | 官方授权、OIDC 元数据、模型列表与推理端点 |
+| 宿主机端口 | 仅绑定 `127.0.0.1:8765`（经 HTTPS 反代认证访问） | 由部署方隔离在内网或仅出站访问 |
+| 凭证与密钥 | 仅通过私有 `.env` 注入环境变量，不落盘进镜像/版本库 | 上游厂商密钥仅保存在网关侧 |
+| 运行时安全 | 只读根文件系统、`10002:10002` 非 root、`cap_drop: [ALL]` | 独立容器或远程托管 |
+| 文献数据卷 | `literature_data` 读写挂载于 `/var/lib/literature-lab` | 不挂载任何文献数据 |
 
-两个服务均不挂载 Docker 控制套接字。`GCP_LLM_BRIDGE_*` 客户端凭据仅保存在宿主机私有 `.env` 中，不进入镜像或版本库。默认个人场景可共用当前 `chatgpt-oauth` 实例；如需为 Literature Lab 单独设置应用名、注册与用量上限，可使用独立的 `COMPOSE_PROJECT_NAME` 和 `CHATGPT_OAUTH_APP` 运行独立 Compose 实例，并在本项目只读挂载该实例的 `<project>_app_socket` 卷。当 `chatgpt-oauth` 停机或处于限额暂停状态时，文献上传、本地检索与向量化入库仍可正常使用；升级前停止接收新任务，等待在途请求完成或标记结果未知。若订阅功能异常，暂停任务、禁用订阅适配器，保留文献和索引。仅在用户主动选择后启用已配置的本地模型。
+容器不挂载 Docker 控制套接字。升级前建议停止发起新任务，等待在途任务结束后导出备份 `literature_data` 卷数据；若外部服务故障或停用，本地 PDF 浏览、按页关键词检索与导出功能仍保持完全可用。
 
-**反代层认证要点**　仅通过 HTTPS 提供访问（HTTP 强制跳转或关闭）；反代层认证统一覆盖页面与所有 `/api/*` 接口；若使用 Nginx `auth_basic`，密码文件使用 bcrypt（`htpasswd -B`）且仅允许反代进程用户只读（`0640`），同时限制认证失败速率并清除透传给后端的 `Authorization` 请求头（`proxy_set_header Authorization "";`）；按 PDF 上传大小设置 `client_max_body_size`，并为流式生成接口关闭代理缓冲（`proxy_buffering off;`）。
+**反代层认证要点**　仅通过 HTTPS 对外开放；在 Nginx `server` 级配置 `auth_basic`（bcrypt 密码文件 `0640`）统一保护 `/` 与全部 `/api/*` 路由，并配置限流与 `proxy_set_header Authorization "";` 防止反代凭据透传后端；设置足够大的 `client_max_body_size`（如 `100m`）以支持 PDF 上传，并对 `/api/` 关闭代理缓冲（`proxy_buffering off;`、`gzip off;`）。

@@ -18,7 +18,7 @@
     <div><span id="ollama-dot" class="dot"></span><span id="ollama-text">Checking status…</span></div>
     <div id="search-text" class="muted small"></div>
     <div id="queue-text" class="muted small"></div>
-    <button type="button" class="btn small-btn side-sub-btn" id="sub-open-btn">Subscription &amp; model…</button>
+    <button type="button" class="btn small-btn side-sub-btn" id="sub-open-btn">Model &amp; status…</button>
   </div>
   <a id="disclaimer-link" class="side-link" onclick="openDisclaimer()">Disclaimer · provided as is, no warranty</a>
 </aside>
@@ -74,19 +74,19 @@
         <div class="muted small">PDFs are parsed and indexed locally. Metadata uses PDF properties and optional Crossref lookup.</div>
       </div>
       <div id="semantic-tools" class="small" hidden>
-        <label><input id="embed-uploads" type="checkbox"> Index new PDFs with Gemini</label>
+        <label><input id="embed-uploads" type="checkbox"> Build semantic index for new PDFs</label>
         <span id="vector-coverage" class="muted"></span>
         <button id="embed-project" class="btn small-btn" type="button">Index missing passages</button>
-        <span class="muted">Indexing sends titles and extracted passages to Google via the bridge. Hybrid search sends your query. Search pages stays local.</span>
+        <span class="muted">Indexing sends titles and extracted passages to the configured embedding endpoint. Hybrid search sends your query. Search pages stays local.</span>
       </div>
       <form id="passage-search-form" class="passage-search-bar">
         <input id="passage-search-input" type="search" placeholder="Search PDF passages in this project…">
         <button class="btn" type="submit">Search pages</button>
         <button class="btn" type="button" id="search-hybrid" hidden>Hybrid search</button>
-        <button class="btn" type="button" id="search-assisted" hidden>Search with ChatGPT</button>
+        <button class="btn" type="button" id="search-assisted" hidden>AI search &amp; rank</button>
         <button class="btn" type="button" id="passage-search-clear" hidden>Clear</button>
       </form>
-      <p class="muted small" id="search-notice" hidden>ChatGPT expands your query and ranks up to 16 passages. This sends the query and matching excerpts to OpenAI in up to two subscription requests. <span id="assisted-hybrid" hidden>With a semantic index, this also sends your query to Google.</span></p>
+      <p class="muted small" id="search-notice" hidden><span id="search-notice-text">AI expands your query and ranks up to 16 passages.</span> <span id="assisted-hybrid" hidden>With a semantic index, this also queries the embedding endpoint.</span></p>
       <div id="passage-search-results" aria-live="polite" class="passage-results" hidden></div>
       <table id="paper-table">
         <thead><tr>
@@ -151,8 +151,8 @@
         <div id="chat-log"></div>
         <div id="suggest" class="suggest"></div>
         <div id="ask-options" class="muted small">
-          <label id="semantic-option" hidden><input type="checkbox" id="ask-semantic" checked> Hybrid search (sends question to Google)</label>
-          <label id="expand-option" hidden><input type="checkbox" id="ask-assisted"> Expand PDF search with ChatGPT (+1 request)</label>
+          <label id="semantic-option" hidden><input type="checkbox" id="ask-semantic" checked> Hybrid search (uses embedding endpoint)</label>
+          <label id="expand-option" hidden><input type="checkbox" id="ask-assisted"> <span id="expand-option-text">Expand PDF search with AI (+1 request)</span></label>
           <label><input type="checkbox" id="ask-notes"> Include notes marked as sources</label>
         </div>
         <p id="ask-notice" class="small muted"></p>
@@ -425,9 +425,9 @@
 
 <dialog id="subscription-dialog">
   <form method="dialog">
-    <h2>ChatGPT Subscription &amp; Model</h2>
+    <h2 id="sub-dialog-title">Model &amp; Provider</h2>
     <div id="sub-status-card" class="sub-card">
-      <div id="sub-status-title"><b>Checking subscription status…</b></div>
+      <div id="sub-status-title"><b>Checking provider status…</b></div>
       <div id="sub-status-detail" class="muted small"></div>
       <div class="dialog-actions">
         <button type="button" class="btn primary small-btn" id="sub-resume-btn" hidden>Resume after checking usage</button>
@@ -442,13 +442,14 @@
         <button type="button" class="btn" id="sub-refresh-models">Refresh models</button>
         <button type="button" class="btn primary" id="sub-save-model">Save model</button>
       </div>
+      <div class="sub-row" id="sub-custom-model-row" hidden style="margin-top:6px;">
+        <input id="sub-model-custom" type="text" placeholder="Or enter a model ID, e.g. gpt-4o-mini">
+      </div>
     </label>
     <div id="sub-model-warn" class="error" hidden></div>
 
-    <div class="sub-notice small">
-      <b>Privacy &amp; usage notice:</b> Subscription requests send selected text to OpenAI (<code>store: false</code> does not mean offline).
-      Set a weekly limit for this app and disable extra credits in ChatGPT settings.
-      <a id="sub-usage-link" href="https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites" target="_blank" rel="noopener noreferrer">OpenAI usage &amp; subscription guide ↗</a>
+    <div id="sub-privacy-notice" class="sub-notice small">
+      <b>Privacy &amp; usage notice:</b> Selected excerpts, questions, or wiki text are sent to your configured model provider.
     </div>
 
     <label>Synthetic streaming test
@@ -461,7 +462,7 @@
 
     <div class="sub-usage-box">
       <div class="sub-usage-head">
-        <b>Recorded token usage</b>
+        <b id="sub-usage-heading">Recorded token usage</b>
         <span id="sub-usage-summary" class="muted small">Loading…</span>
       </div>
       <div id="sub-usage-recent" class="sub-usage-list small"></div>
@@ -480,6 +481,6 @@
     t.hidden = false; setTimeout(() => (t.hidden = true), 15000);
   });
 </script>
-<script src="/static/app.js?v=10"></script>
+<script src="/static/app.js?v=12"></script>
 </body>
 </html>

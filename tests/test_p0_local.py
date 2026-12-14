@@ -6,7 +6,7 @@ import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, db, llm, main, retrieval, worker
+from app import config, db, llm, main, openai_client, retrieval, worker
 
 
 def _make_pdf(page1: str, page2: str, page3: str | None = None) -> bytes:
@@ -28,11 +28,14 @@ def local_env(tmp_path, monkeypatch):
     monkeypatch.setenv("LITERATURE_LAB_CROSSREF_ENABLED", "false")
     monkeypatch.setenv("LITERATURE_LAB_AUTO_INGEST", "false")
     monkeypatch.setenv("LITERATURE_LAB_ALLOW_LLM_METADATA", "false")
-    monkeypatch.setenv("LITERATURE_LAB_LLM_PROVIDER", "subscription")
+    monkeypatch.setenv("LITERATURE_LAB_LLM_PROVIDER", "openai")
     monkeypatch.setenv("LITERATURE_LAB_EMBED_MODEL", "")
-    monkeypatch.setenv("CHATGPT_OAUTH_APP_SOCKET", str(tmp_path / "missing-app.sock"))
+    monkeypatch.setenv("OPENAI_BASE_URL", "")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setenv("OPENAI_MODEL", "")
 
     config.reload_config()
+    openai_client.reset_state()
     db.reset_conn()
     retrieval.reset_embed_check()
     main._suggest_cache.clear()
@@ -73,10 +76,10 @@ def test_p0_local_workflows_with_zero_llm_calls(local_env, monkeypatch):
     r_status = client.get("/api/status")
     assert r_status.status_code == 200
     st = r_status.json()
-    assert st["provider"] == "subscription"
+    assert st["provider"] == "openai"
     assert st["generation_ready"] is False
-    assert st["subscription"]["service_online"] is False
-    assert st["subscription"]["connection"] == "offline"
+    assert st["openai"]["configured"] is False
+    assert st["openai"]["base_url"] == ""
     assert st["embedding"]["mode"] == "keyword_only"
     assert st["embedding"]["configured"] is False
     assert st["auto_ingest"] is False
@@ -280,7 +283,7 @@ def test_p0_restart_recovery_and_offline_llm_errors(local_env):
         json={"question": "What empirical content is indexed?", "mode": "papers", "paper_ids": [paper_id]},
     )
     assert r_ask.status_code == 503
-    assert "unavailable" in r_ask.text.lower()
+    assert "not configured" in r_ask.text.lower() or "unavailable" in r_ask.text.lower()
 
     r_sugg = client.post(f"/api/projects/{pid}/suggestions")
     assert r_sugg.status_code == 503

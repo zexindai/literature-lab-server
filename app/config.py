@@ -13,13 +13,13 @@ DEFAULTS = {
     # Bind loopback-only by default; expose externally only behind an authenticated HTTPS reverse proxy
     "host": "127.0.0.1",
     "port": 8765,
-    # Generation provider: 'subscription' (via chatgpt-oauth socket) or 'ollama' (explicit local opt-in)
-    "llm_provider": "subscription",
-    "oauth_socket": "/run/chatgpt-oauth/app.sock",
-    "oauth_max_body_bytes": 786432,
-    "oauth_max_text_chars": 200000,
-    # Selected model slug for subscription mode
-    "model": "",
+    # Generation provider: 'openai' (OpenAI API /v1/responses + /v1/chat/completions)
+    # or 'ollama' (explicit local opt-in)
+    "llm_provider": "openai",
+    # OpenAI API settings (used when llm_provider == 'openai')
+    "openai_base_url": "",
+    "openai_api_key": "",
+    "openai_model": "",
     # Local Ollama server and model (used only when llm_provider == 'ollama' or embed_model is configured)
     "ollama_url": "http://127.0.0.1:11434",
     "ollama_model": "gemma4:26b",
@@ -59,6 +59,17 @@ def _config_path() -> Path:
     return Path(override) if override else ROOT / "config.json"
 
 
+def _env_first(env_file: dict, *keys: str, default: str = "") -> str:
+    for key in keys:
+        if key in os.environ:
+            val = os.environ[key].strip()
+        else:
+            val = (env_file.get(key) or "").strip()
+        if val:
+            return val
+    return default
+
+
 def load() -> dict:
     cfg = dict(DEFAULTS)
     path = _config_path()
@@ -72,7 +83,6 @@ def load() -> dict:
         ("LITERATURE_LAB_DATA_DIR", "data_dir"),
         ("LITERATURE_LAB_HOST", "host"),
         ("LITERATURE_LAB_LLM_PROVIDER", "llm_provider"),
-        ("CHATGPT_OAUTH_APP_SOCKET", "oauth_socket"),
         ("LITERATURE_LAB_OLLAMA_URL", "ollama_url"),
         ("LITERATURE_LAB_OLLAMA_MODEL", "ollama_model"),
     ):
@@ -80,24 +90,15 @@ def load() -> dict:
         if val:
             cfg[cfg_key] = val
 
-    for env_key, cfg_key in (
-        ("LITERATURE_LAB_MODEL", "model"),
-        ("LITERATURE_LAB_EMBED_MODEL", "embed_model"),
-    ):
-        if env_key in os.environ:
-            cfg[cfg_key] = os.environ[env_key].strip()
+    if "LITERATURE_LAB_EMBED_MODEL" in os.environ:
+        cfg["embed_model"] = os.environ["LITERATURE_LAB_EMBED_MODEL"].strip()
 
-    for env_key, cfg_key in (
-        ("LITERATURE_LAB_PORT", "port"),
-        ("LITERATURE_LAB_OAUTH_MAX_BODY_BYTES", "oauth_max_body_bytes"),
-        ("LITERATURE_LAB_OAUTH_MAX_TEXT_CHARS", "oauth_max_text_chars"),
-    ):
-        raw_int = os.environ.get(env_key, "").strip()
-        if raw_int:
-            try:
-                cfg[cfg_key] = int(raw_int)
-            except ValueError:
-                print(f"[config] Invalid {env_key}={raw_int!r}; keeping {cfg[cfg_key]}")
+    raw_port = os.environ.get("LITERATURE_LAB_PORT", "").strip()
+    if raw_port:
+        try:
+            cfg["port"] = int(raw_port)
+        except ValueError:
+            print(f"[config] Invalid LITERATURE_LAB_PORT={raw_port!r}; keeping {cfg['port']}")
 
     for env_key, cfg_key in (
         ("LITERATURE_LAB_AUTO_INGEST", "auto_ingest"),
@@ -109,13 +110,27 @@ def load() -> dict:
             cfg[cfg_key] = _parse_bool(os.environ[env_key], bool(cfg[cfg_key]))
 
     # Compose supplies the same fields as the local .env. An explicit empty
-    # environment value disables a field even when a developer has a real key.
+    # environment value disables that key even when a developer has a real key.
     env_file = dotenv_values(ROOT / ".env", interpolate=False)
-    for field in ("base_url", "api_key", "embedding_model", "embedding_dimensions"):
-        key = "GCP_LLM_BRIDGE_" + field.upper()
-        cfg["bridge_" + field] = (os.environ.get(key, env_file.get(key)) or "").strip()
-    if cfg.get("llm_provider") not in ("subscription", "ollama"):
-        cfg["llm_provider"] = "subscription"
+    cfg["openai_base_url"] = _env_first(
+        env_file, "OPENAI_BASE_URL", "GCP_LLM_BRIDGE_BASE_URL", default=str(cfg.get("openai_base_url") or "").strip()
+    )
+    cfg["openai_api_key"] = _env_first(env_file, "OPENAI_API_KEY", "GCP_LLM_BRIDGE_API_KEY")
+    cfg["openai_model"] = _env_first(env_file, "OPENAI_MODEL", default=str(cfg.get("openai_model") or "").strip())
+
+    cfg["bridge_embedding_model"] = _env_first(env_file, "OPENAI_EMBEDDING_MODEL", "GCP_LLM_BRIDGE_EMBEDDING_MODEL")
+    cfg["bridge_embedding_dimensions"] = _env_first(
+        env_file, "OPENAI_EMBEDDING_DIMENSIONS", "GCP_LLM_BRIDGE_EMBEDDING_DIMENSIONS"
+    )
+    cfg["bridge_base_url"] = _env_first(
+        env_file, "OPENAI_EMBEDDING_BASE_URL", "GCP_LLM_BRIDGE_BASE_URL", "OPENAI_BASE_URL"
+    )
+    cfg["bridge_api_key"] = _env_first(
+        env_file, "OPENAI_EMBEDDING_API_KEY", "GCP_LLM_BRIDGE_API_KEY", "OPENAI_API_KEY"
+    )
+
+    if cfg.get("llm_provider") not in ("openai", "ollama"):
+        cfg["llm_provider"] = "openai"
     return cfg
 
 

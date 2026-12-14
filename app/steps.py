@@ -6,7 +6,7 @@ import threading
 import time
 import uuid
 
-from . import db, llm, subscription
+from . import db, llm, openai_client
 from .config import CFG
 
 
@@ -41,7 +41,7 @@ gate = PriorityGate()
 def selected_model():
     if CFG["llm_provider"] == "ollama":
         return CFG["ollama_model"]
-    return subscription.get_selected_model()
+    return openai_client.get_selected_model()
 
 
 def generate(paper_id, step, messages, schema):

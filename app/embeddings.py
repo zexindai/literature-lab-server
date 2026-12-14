@@ -1,4 +1,4 @@
-"""Remote text embeddings via the OpenAI-compatible gcp-llm-bridge."""
+"""Remote text embeddings via Standard OpenAI /v1/embeddings."""
 import heapq
 import math
 
@@ -11,7 +11,8 @@ from .config import CFG
 BATCH_SIZE = 8
 _health = {}
 _MODELS = {"google/gemini-embedding-2": 3072, "google/gemini-embedding-001": 3072,
-           "google/text-multilingual-embedding-002": 768, "google/text-embedding-005": 768}
+           "google/text-multilingual-embedding-002": 768, "google/text-embedding-005": 768,
+           "text-embedding-3-small": 1536, "text-embedding-3-large": 3072}
 
 
 class BridgeError(Exception):
@@ -39,7 +40,7 @@ def status():
     configured = enabled()
     error = _health.get(profile()) if configured else "Incomplete gateway settings."
     ready = configured and error == ""
-    return {"provider": "gcp-llm-bridge", "configured": configured,
+    return {"provider": "openai", "configured": configured,
             "model": CFG["bridge_embedding_model"], "dimensions": dimensions(),
             "ready": ready, "mode": "hybrid" if ready else "keyword_fallback" if error else "unverified",
             "error": error or ""}

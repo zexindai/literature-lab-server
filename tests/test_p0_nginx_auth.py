@@ -82,8 +82,19 @@ def test_nginx_https_basic_auth_and_header_stripping(tmp_path: Path):
             "LITERATURE_LAB_PORT": str(app_port),
             "LITERATURE_LAB_CROSSREF_ENABLED": "false",
             "LITERATURE_LAB_AUTO_INGEST": "false",
+            "LITERATURE_LAB_LLM_PROVIDER": "openai",
             "LITERATURE_LAB_EMBED_MODEL": "",
-            "CHATGPT_OAUTH_APP_SOCKET": str(tmp_path / "missing.sock"),
+            "OPENAI_BASE_URL": "",
+            "OPENAI_API_KEY": "",
+            "OPENAI_MODEL": "",
+            "OPENAI_EMBEDDING_BASE_URL": "",
+            "OPENAI_EMBEDDING_API_KEY": "",
+            "OPENAI_EMBEDDING_MODEL": "",
+            "OPENAI_EMBEDDING_DIMENSIONS": "",
+            "GCP_LLM_BRIDGE_BASE_URL": "",
+            "GCP_LLM_BRIDGE_API_KEY": "",
+            "GCP_LLM_BRIDGE_EMBEDDING_MODEL": "",
+            "GCP_LLM_BRIDGE_EMBEDDING_DIMENSIONS": "",
         }
     )
     app_proc = subprocess.Popen(
@@ -290,11 +301,11 @@ http {{
                 assert echoed["headers"].get("x-forwarded-proto") == "https"
 
             # B. Real Literature Lab backend behind HTTPS Basic Auth proxy
-            for path in ("/", "/api/projects", "/api/status", "/api/subscription/models", "/api/subscription/usage"):
+            for path in ("/", "/api/projects", "/api/status", "/api/llm/models", "/api/llm/usage"):
                 r_unauth = client.get(f"https://127.0.0.1:{https_app_port}{path}")
                 assert r_unauth.status_code == 401
             r_unauth_stream = client.post(
-                f"https://127.0.0.1:{https_app_port}/api/subscription/test-stream",
+                f"https://127.0.0.1:{https_app_port}/api/llm/test-stream",
                 json={"prompt": "hi"},
             )
             assert r_unauth_stream.status_code == 401
@@ -319,8 +330,8 @@ http {{
             )
             assert r_status.status_code == 200
             status_payload = r_status.json()
-            assert status_payload["provider"] == "subscription"
-            assert status_payload["subscription"]["service_online"] is False
+            assert status_payload["provider"] == "openai"
+            assert status_payload["openai"]["configured"] is False
             assert status_payload["embedding"]["mode"] == "keyword_only"
     finally:
         if nginx_proc is not None:

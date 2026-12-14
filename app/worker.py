@@ -93,7 +93,7 @@ def _vector_loop():
 
 def _embed_setup():
     if embeddings.enabled():
-        state["embed"] = "gcp-llm-bridge"
+        state["embed"] = "openai"
         return
     want = (CFG.get("embed_model") or "").strip()
     if not want:

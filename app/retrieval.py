@@ -234,8 +234,8 @@ def search(
 
 
 def _expanded_query(query: str, *, meta: dict | None = None) -> str:
-    if CFG["llm_provider"] != "subscription":
-        raise llm.LLMError("Select the ChatGPT subscription provider for assisted search.")
+    if CFG["llm_provider"] != "openai":
+        raise llm.LLMError("Select the OpenAI provider for assisted search.")
     schema = {
         "type": "object", "additionalProperties": False, "required": ["terms"],
         "properties": {"terms": {

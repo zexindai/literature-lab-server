@@ -1,18 +1,23 @@
-# 部署与反代认证指南
+# 部署与配置指南
 
 Literature Lab 容器仅监听宿主机回环地址 `127.0.0.1:8765`，不直接对外开放端口。对外访问需经宿主机 HTTPS 反向代理统一完成认证。
 
-## 1. Docker Compose 本地启动
+## 1. 准备环境变量并启动容器
 
-构建并以后台方式启动容器（只读根文件系统、非 root `10002:10002`、丢弃全部内核 capabilities）：
+1. 复制环境模板，按需填写标准 OpenAI 接口（或 `llm-bridge` 等兼容网关）配置：
 
 ```sh
-docker compose build
-docker compose up -d
+cp .env.example .env
+```
+
+2. 构建并以后台方式启动容器（只读根文件系统、非 root `10002:10002`、丢弃全部内核 capabilities）：
+
+```sh
+docker compose up -d --build
 docker compose ps
 ```
 
-检查本地健康状态与端口绑定（确认仅绑定 `127.0.0.1:8765`）：
+3. 检查本地健康状态与端口绑定（确认仅绑定 `127.0.0.1:8765`）：
 
 ```sh
 curl -fsS http://127.0.0.1:8765/healthz
@@ -51,7 +56,7 @@ sudo chmod 0644 /etc/nginx/conf.d/literature-lab.conf
    - 在 `server` 级启用 `auth_basic` 覆盖 `/` 与全部 `/api/*`，并配置 `limit_req` 限流（`429`）
    - 设置 `proxy_set_header Authorization "";`，防止反代凭据透传给后端
    - 为 `/api/` 设置 `proxy_buffering off;`、`proxy_request_buffering off;`、`gzip off;` 并调大 `client_max_body_size`（`100m`）
-   - **严禁**通过此反代暴露 `chatgpt-oauth` 套接字或授权入口
+   - **严禁**通过此反代暴露未经认证的后端管理端口或私有 `.env` 配置
 
 3. 检查语法并重载 Nginx：
 
@@ -63,36 +68,39 @@ sudo nginx -t && sudo systemctl reload nginx
 
 全部文献 PDF、SQLite 数据库（`library.db`）和 Markdown Wiki 存储在命名卷 `literature_data`（容器内 `/var/lib/literature-lab`）。常规备份前建议先暂停或保持容器静默后导出该卷数据。
 
-## 4. 接入外部 chatgpt-oauth 服务
+## 4. 接入标准 OpenAI API / `llm-bridge` 网关
 
-当外部 `chatgpt-oauth` 服务完成授权并运行后，通过覆盖文件只读挂载其业务套接字卷 `${OAUTH_PROJECT}_app_socket`：
+Literature Lab 通过标准 OpenAI 接口接入外部生成与向量模型：
 
-```sh
-docker compose build
-OAUTH_PROJECT=<chatgpt-oauth的COMPOSE_PROJECT_NAME> \
-  docker compose -f compose.yaml -f compose.oauth.yaml up -d
-```
-
-严禁挂载 `chatgpt-oauth` 的 `credentials`、`admin_socket` 或 `/var/run/docker.sock`。
-
-接入后可在界面左下角点击 **Subscription & model…**，或执行单次合成文本流式探针确认适配器端到端贯通：
-
-```sh
-.venv/bin/python scripts/verify_p1_live.py --base-url http://127.0.0.1:8765
-```
-
-## 5. gcp-llm-bridge 向量接口
-
-**密钥来源**　使用 `gcp-llm-bridge` 为 Literature Lab 分配的客户端 API Key。Bridge 服务端通过 `BRIDGE_API_KEY` 或 `BRIDGE_API_KEY_<编号>` 管理客户端密钥和模型权限。Google 上游密钥只保留在 Bridge 服务端，ChatGPT 订阅授权由 `chatgpt-oauth` 单独管理。
-
-| 配置项 | 说明 |
+| 环境变量 | 说明 |
 |---|---|
-| Base URL | `http://<bridge-host>:4000/v1` |
-| API Key | `<gcp-llm-bridge 为 Literature Lab 分配的客户端密钥>` |
-| 请求头 | `Authorization: Bearer <API Key>` |
-| 接口 | `GET /v1/models`、`POST /v1/embeddings`（OpenAI 兼容） |
-| 支持模型 | `google/gemini-embedding-2`（默认 3072 维，支持 `dimensions: 1536`）与 `google/gemini-embedding-001` |
+| `LITERATURE_LAB_LLM_PROVIDER` | 默认 `openai` |
+| `OPENAI_BASE_URL` | API 基础地址（例如 `https://api.openai.com/v1` 或 `http://<bridge-host>:4000/v1`） |
+| `OPENAI_API_KEY` | 客户端 Bearer 密钥（仅保存在私有 `.env`，勿写入镜像或版本库） |
+| `OPENAI_MODEL` | 默认模型 ID（可选；也可以在界面 **OpenAI model & status…** 中选择并持久化） |
+| `OPENAI_EMBEDDING_BASE_URL` | 可选：向量接口专用基础地址（省略时回退复用 `OPENAI_BASE_URL`） |
+| `OPENAI_EMBEDDING_API_KEY` | 可选：向量接口专用密钥（省略时回退复用 `OPENAI_API_KEY`） |
+| `OPENAI_EMBEDDING_MODEL` | 可选：支持 `google/gemini-embedding-2`、`google/gemini-embedding-001`、`text-embedding-3-small`、`text-embedding-3-large` 等 |
+| `OPENAI_EMBEDDING_DIMENSIONS` | 可选：嵌入维度（如 `google/gemini-embedding-2` 默认 `3072`，可设 `1536`） |
 
-实际密钥仅保存在服务端私有 `.env` 中，勿写入示例、前端或版本库。若网关地址使用明文 HTTP，仅限可信局域网或本机回环；向量化时输入文本会经 Bridge 转发给上游服务。
+> 启用远程 `/v1/embeddings` 时，请保持 Ollama 专用变量 `LITERATURE_LAB_EMBED_MODEL` 为空。若使用明文 HTTP 网关地址，仅限可信局域网或本机回环。
 
-**接入状态**　Literature Lab 已通过 `GCP_LLM_BRIDGE_*` 环境变量（见 [compose.yaml](../compose.yaml) 与 [.env.example](../.env.example)）支持接入 `gcp-llm-bridge`。`LITERATURE_LAB_EMBED_MODEL` 仅用于 Ollama，启用 Bridge 时请保持为空。配置好 `.env` 后，可在本地虚拟环境执行 `.venv/bin/python -m scripts.verify_embeddings` 验证真实网关连通性。
+部署完成后，可执行以下脚本做端到端合成测试：
+
+```sh
+# 验证 /v1/models、模型选择、/v1/responses（或 /v1/chat/completions）流式生成及 token 用量落库
+.venv/bin/python scripts/verify_openai.py --base-url http://127.0.0.1:8765
+
+# 验证 /v1/embeddings 写入与跨语言混合检索（读取 .env）
+.venv/bin/python -m scripts.verify_embeddings
+```
+
+## 5. 可选本地 Ollama 模式
+
+如需完全离线并在本地通过 Ollama 运行生成（或向量）模型，可在 `.env` 或环境中设置：
+
+```sh
+LITERATURE_LAB_LLM_PROVIDER=ollama
+LITERATURE_LAB_OLLAMA_URL=http://127.0.0.1:11434
+LITERATURE_LAB_OLLAMA_MODEL=gemma4:26b
+```

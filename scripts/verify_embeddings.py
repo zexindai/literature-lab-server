@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 def verify(tmp):
     os.environ.update(LITERATURE_LAB_DATA_DIR=tmp, LITERATURE_LAB_CROSSREF_ENABLED="false",
                       LITERATURE_LAB_AUTO_INGEST="false", LITERATURE_LAB_ALLOW_LLM_METADATA="false",
-                      LITERATURE_LAB_EMBED_MODEL="", CHATGPT_OAUTH_APP_SOCKET=str(Path(tmp) / "missing.sock"))
+                      LITERATURE_LAB_EMBED_MODEL="")
     from app import db, embeddings, main, worker
 
     if not embeddings.enabled():

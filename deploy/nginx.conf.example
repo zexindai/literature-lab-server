@@ -5,7 +5,7 @@
 # - Password file uses bcrypt (`htpasswd -B` or `scripts/generate_htpasswd.py`) with mode 0640 readable only by the Nginx worker group.
 # - Strip the Authorization header before proxying to 127.0.0.1:8765.
 # - Disable proxy buffering and gzip for streaming endpoints under /api/.
-# - NEVER expose chatgpt-oauth Unix sockets or authorization endpoints through this proxy.
+# - NEVER expose unauthenticated loopback services or API credentials through this proxy.
 
 limit_req_zone $binary_remote_addr zone=literature_lab_web:10m rate=10r/s;
 

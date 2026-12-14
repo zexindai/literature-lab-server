@@ -6,7 +6,7 @@ import time
 import httpx
 from jsonschema import Draft202012Validator
 
-from . import embeddings, subscription
+from . import embeddings, openai_client
 from .config import CFG
 from .errors import LLMError, SubscriptionError, audit_event, merge_usage, sanitize_usage
 
@@ -21,16 +21,11 @@ __all__ = [
     "ensure_embed_model",
     "merge_usage",
     "ollama_status",
+    "openai_status",
     "parse_json",
     "sanitize_usage",
     "status",
-    "subscription_status",
 ]
-
-
-def subscription_status() -> dict:
-    """Inspect chatgpt-oauth socket state without triggering model calls or exposing credentials."""
-    return subscription.get_status()
 
 
 def _probe_ollama_tags() -> tuple[bool, list[str]]:
@@ -45,7 +40,7 @@ def _probe_ollama_tags() -> tuple[bool, list[str]]:
 
 def embedding_status() -> dict:
     """Report the last observed gateway result without polling external models."""
-    if CFG["bridge_base_url"] or CFG["bridge_embedding_model"]:
+    if CFG["bridge_embedding_model"]:
         return embeddings.status()
     want = (CFG.get("embed_model") or "").strip()
     if not want:
@@ -89,8 +84,13 @@ def ollama_status() -> dict:
     }
 
 
+def openai_status() -> dict:
+    """Inspect OpenAI API configuration without emitting requests or secrets."""
+    return openai_client.get_status()
+
+
 def status() -> dict:
-    provider = CFG.get("llm_provider", "subscription")
+    provider = CFG.get("llm_provider", "openai")
     emb_status = embedding_status()
     if provider == "ollama":
         ol = ollama_status()
@@ -99,29 +99,21 @@ def status() -> dict:
             "provider": "ollama",
             "generation_ready": generation_ready,
             "model": ol["model"],
-            "subscription": None,
+            "openai": None,
             "ollama": ol["ollama"],
             "model_available": generation_ready,
             "models": ol["models"],
             "embedding": emb_status,
         }
 
-    sub = subscription.get_status()
-    model = sub["selected_model"]
-    generation_ready = bool(
-        sub["service_online"]
-        and sub["connection"] == "connected"
-        and sub["plan_authorized"]
-        and not sub.get("pause_reason")
-        and not sub.get("usage_paused")
-        and bool(model)
-        and sub.get("model_valid") is not False
-    )
+    oa = openai_client.get_status()
+    model = oa["selected_model"]
+    generation_ready = bool(oa["configured"] and not oa.get("usage_paused") and bool(model))
     return {
-        "provider": "subscription",
+        "provider": "openai",
         "generation_ready": generation_ready,
         "model": model,
-        "subscription": sub,
+        "openai": oa,
         "ollama": False,
         "model_available": generation_ready,
         "models": [],
@@ -138,12 +130,13 @@ def chat(
     meta: dict | None = None,
 ) -> str:
     """Run text generation when explicitly requested by the user."""
-    provider = CFG.get("llm_provider", "subscription")
+    provider = CFG.get("llm_provider", "openai")
     if provider != "ollama":
         schema = fmt if isinstance(fmt, dict) else None
-        res = subscription.generate_text(
+        res = openai_client.generate_text(
             messages,
             schema=schema,
+            temperature=temperature,
             task_type=(meta or {}).get("task_type") or "chat",
             request_id=(meta or {}).get("request_id"),
             model=(meta or {}).get("model"),
@@ -156,6 +149,8 @@ def chat(
                 meta["upstream_request_id"] = res.upstream_request_id
             if res.usage is not None:
                 meta["usage"] = res.usage
+            if res.done_reason:
+                meta["done_reason"] = res.done_reason
         return res.text
 
     started = time.monotonic()
@@ -269,8 +264,8 @@ def chat_json(messages: list[dict], schema: dict, temperature: float = 0.1, on_p
             return validate_result(chat_page(messages, temperature, on_progress), schema)
         except ValueError as exc:
             raise LLMError("Invalid or incomplete page response.") from exc
-    is_subscription = CFG.get("llm_provider", "subscription") != "ollama"
-    max_attempts = 1 if is_subscription else 2
+    single_attempt = CFG.get("llm_provider", "openai") == "openai"
+    max_attempts = 1 if single_attempt else 2
     raw = ""
     call_meta: dict = {}
     for attempt in range(max_attempts):
@@ -304,7 +299,7 @@ def chat_json(messages: list[dict], schema: dict, temperature: float = 0.1, on_p
             upstream_request_id=call_meta.get("upstream_request_id"),
             error_code=f"attempt_{attempt + 1}",
         )
-    if is_subscription:
+    if single_attempt:
         raise LLMError("Invalid or incomplete structured response. Review before retrying.")
     raise LLMError(
         "Model answer could not be parsed as valid JSON on retry. "

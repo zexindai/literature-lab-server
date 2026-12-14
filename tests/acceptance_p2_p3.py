@@ -1,7 +1,7 @@
-"""Offline acceptance checks for subscription-assisted analysis and batch jobs.
+"""Offline acceptance checks for OpenAI API-assisted analysis and batch jobs.
 
-All papers, sessions, and upstream responses are synthetic. The P1 fixture
-points the real application at an isolated Unix socket and temporary SQLite DB.
+All papers, sessions, and upstream responses are synthetic. The openai_env fixture
+points the real application at an isolated Mock OpenAI HTTP server and temporary SQLite DB.
 """
 import json
 import threading
@@ -12,12 +12,12 @@ import pytest
 
 from app import config, db, library, llm, pdftools, steps, wiki, worker
 from test_p0_local import _make_pdf
-from test_p1_adapter import p1_env  # noqa: F401
+from test_openai_api import openai_env  # noqa: F401
 
 
 @pytest.fixture()
-def corpus(p1_env):
-    client, upstream, _, _ = p1_env
+def corpus(openai_env):
+    client, upstream, _, _ = openai_env
     project = client.post("/api/projects", json={"name": "Acceptance"}).json()
     root = f"/api/projects/{project['id']}"
     files = []
@@ -30,7 +30,7 @@ def corpus(p1_env):
         files.append(("files", (f"{label}.pdf", pdf, "application/pdf")))
     first, second = client.post(root + "/upload", files=files).json()["added"]
     _wait_for(lambda: all(db.get_paper(i)["index_status"] == "done" for i in (first, second)))
-    assert client.put("/api/subscription/model", json={"model": "gpt-5-mini"}).status_code == 200
+    assert client.put("/api/llm/model", json={"model": "gpt-5-mini"}).status_code == 200
     assert not upstream.generate_calls
     yield client, upstream, project, root, first, second
     _wait_for(lambda: not worker.wiki_q.unfinished_tasks)
@@ -95,7 +95,7 @@ def test_usage_limit_keeps_unstarted_work(corpus):
     client, upstream, _, root, first, second = corpus
     upstream.generate_mode = "usage_limit_mid"
     assert client.post(root + "/ingest-pending").json()["queued"] == 2
-    _wait_for(lambda: client.get("/api/status").json()["subscription"]["usage_paused"])
+    _wait_for(lambda: client.get("/api/status").json()["openai"]["usage_paused"])
     _wait_for(lambda: not worker.state["wiki"])
     assert len(upstream.generate_calls) == 1
     statuses = [db.get_paper(i)["wiki_status"] for i in (first, second)]
@@ -209,7 +209,7 @@ def test_pause_restart_resume_keeps_checkpoints(corpus):
     worker.recover_on_startup()
     assert client.get("/api/status").json()["wiki_paused"] == 1
     upstream.replies = [PAGE]
-    assert client.post("/api/subscription/resume").json()["resumed"] == 1
+    assert client.post("/api/llm/resume").json()["resumed"] == 1
     _drain()
     assert db.get_paper(first)["wiki_status"] == "done"
     assert len(upstream.generate_calls) == 3
@@ -224,7 +224,7 @@ def test_unknown_requires_confirmation_and_source_only(corpus):
     assert client.post(route).json()["queued"]
     _drain()
     assert client.post(route).status_code == 409
-    assert client.post("/api/subscription/resume").json()["resumed"] == 0
+    assert client.post("/api/llm/resume").json()["resumed"] == 0
     assert len(upstream.generate_calls) == 1
     upstream.replies = [_analysis(project, concept=True)] * 2
     assert client.post(root + "/ingest-pending?all=true&related=false&overview=false").json()["queued"] == 1
@@ -282,8 +282,8 @@ def test_busy_is_bounded_and_does_not_duplicate_completed_work(corpus):
     assert db.get_paper(first)["wiki_status"] == "paused"
     assert len(upstream.generate_calls) == 4
     overview = upstream.generate_calls[1:]
+    assert len(overview) == 3
     assert all(call["input"] == overview[0]["input"] for call in overview)
-    assert len({call["request_id"] for call in overview}) == 3
 
 
 def test_notes_require_both_permissions_and_history_is_isolated(corpus):

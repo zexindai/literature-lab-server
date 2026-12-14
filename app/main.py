@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Res
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db, embeddings, health, library, llm, outputs, podcast, retrieval, subscription, wiki, worker
+from . import db, embeddings, health, library, llm, openai_client, outputs, podcast, retrieval, wiki, worker
 from .config import CFG, data_dir
 
 STATIC = Path(__file__).parent / "static"
@@ -31,7 +31,7 @@ async def lifespan(_app):
     print(f"\n  Literature Lab running at http://{CFG.get('host', '127.0.0.1')}:{CFG['port']}")
     print(
         f"  Data folder: {data_dir()}\n"
-        f"  Provider: {CFG.get('llm_provider', 'subscription')} | "
+        f"  Provider: {CFG.get('llm_provider', 'openai')} | "
         f"auto_ingest={CFG.get('auto_ingest', False)} | "
         f"embed_model={CFG['bridge_embedding_model'] or CFG.get('embed_model') or 'keyword-only'}\n"
     )
@@ -68,8 +68,8 @@ def healthz():
 @app.get("/api/status")
 def status():
     st = llm.status()
-    if isinstance(st.get("subscription"), dict):
-        st["subscription"]["usage_totals"] = db.subscription_usage_summary(limit=1)["totals"]
+    if isinstance(st.get("openai"), dict):
+        st["openai"]["usage_totals"] = db.subscription_usage_summary(limit=1)["totals"]
     return {
         **st,
         **worker.snapshot(),
@@ -78,62 +78,26 @@ def status():
     }
 
 
-# ------------------------------------------------------------ subscription
+# ------------------------------------------------------------ llm
 
 
-class SubscriptionModelIn(BaseModel):
+class LLMModelIn(BaseModel):
     model: str
 
 
-class SubscriptionTestIn(BaseModel):
+class LLMTestIn(BaseModel):
     prompt: str = "Reply with the single word hello."
     instructions: str | None = None
     model: str | None = None
 
 
-@app.get("/api/subscription/models")
-def subscription_models():
-    return subscription.fetch_models()
+def _require_openai_provider():
+    if CFG.get("llm_provider", "openai") != "openai":
+        raise HTTPException(409, "Model endpoint is only active when provider is set to 'openai'.")
+    return openai_client
 
 
-@app.put("/api/subscription/model")
-def subscription_select_model(body: SubscriptionModelIn):
-    return subscription.select_model(body.model)
-
-
-@app.post("/api/subscription/resume")
-def subscription_resume():
-    if CFG["llm_provider"] == "subscription":
-        subscription.resume_usage()
-    if not llm.status().get("generation_ready"):
-        raise HTTPException(409, "Check the model and provider connection before resuming.")
-    resumed = worker.resume_paused()
-    return {**status(), "resumed": resumed}
-
-
-@app.get("/api/subscription/usage")
-def subscription_usage(limit: int = 20):
-    return db.subscription_usage_summary(limit=limit)
-
-
-@app.post("/api/subscription/test-stream")
-def subscription_test_stream(body: SubscriptionTestIn):
-    prompt = body.prompt.strip()
-    if not prompt:
-        raise HTTPException(400, "Prompt is required")
-    if len(prompt) > 4000:
-        raise HTTPException(400, "Synthetic test prompt must be 4000 characters or fewer")
-    messages: list[dict[str, str]] = []
-    if body.instructions and body.instructions.strip():
-        messages.append({"role": "system", "content": body.instructions.strip()})
-    messages.append({"role": "user", "content": prompt})
-
-    session = subscription.open_stream_session(
-        messages,
-        model=body.model,
-        task_type="test_stream",
-    )
-
+def _sse_stream_response(session):
     def _sse():
         try:
             for kind, payload in session.iter_events():
@@ -149,6 +113,55 @@ def subscription_test_stream(body: SubscriptionTestIn):
         media_type="text/event-stream; charset=utf-8",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )
+
+
+def _build_test_messages(body: LLMTestIn) -> list[dict[str, str]]:
+    prompt = body.prompt.strip()
+    if not prompt:
+        raise HTTPException(400, "Prompt is required")
+    if len(prompt) > 4000:
+        raise HTTPException(400, "Synthetic test prompt must be 4000 characters or fewer")
+    messages: list[dict[str, str]] = []
+    if body.instructions and body.instructions.strip():
+        messages.append({"role": "system", "content": body.instructions.strip()})
+    messages.append({"role": "user", "content": prompt})
+    return messages
+
+
+@app.get("/api/llm/models")
+def llm_models():
+    return _require_openai_provider().fetch_models()
+
+
+@app.put("/api/llm/model")
+def llm_select_model(body: LLMModelIn):
+    return _require_openai_provider().select_model(body.model)
+
+
+@app.post("/api/llm/resume")
+def llm_resume():
+    if CFG.get("llm_provider", "openai") == "openai":
+        openai_client.resume_usage()
+    if not llm.status().get("generation_ready"):
+        raise HTTPException(409, "Check the model and provider connection before resuming.")
+    resumed = worker.resume_paused()
+    return {**status(), "resumed": resumed}
+
+
+@app.get("/api/llm/usage")
+def llm_usage(limit: int = 20):
+    return db.subscription_usage_summary(limit=limit)
+
+
+@app.post("/api/llm/test-stream")
+def llm_test_stream(body: LLMTestIn):
+    messages = _build_test_messages(body)
+    session = _require_openai_provider().open_stream_session(
+        messages,
+        model=body.model,
+        task_type="test_stream",
+    )
+    return _sse_stream_response(session)
 
 
 # ------------------------------------------------------------ projects
@@ -215,7 +228,7 @@ def list_papers(pid: int):
 
 def require_bridge():
     if not embeddings.enabled():
-        raise HTTPException(409, "Configure gcp-llm-bridge before building a semantic index.")
+        raise HTTPException(409, "Configure an embedding model before building a semantic index.")
 
 
 @app.post("/api/projects/{pid}/vectors")
