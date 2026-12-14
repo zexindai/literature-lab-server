@@ -47,7 +47,7 @@ async function selectProject(id) {
   $("#project-desc").textContent = currentProject.description || "";
   $("#drop-project").textContent = currentProject.name;
   ["bib", "apa", "csv"].forEach((f) => ($("#exp-" + f).href = `/api/projects/${id}/export?fmt=${f === "bib" ? "bibtex" : f}`));
-  closeDrawer(); currentPage = "overview"; selectedSources = null;
+  closeDrawer(); closeArtifact(); currentPage = "overview"; selectedSources = null;
   searchSequence++;
   $("#embed-uploads").checked = false;
   $("#ask-assisted").checked = $("#ask-notes").checked = false;
@@ -279,11 +279,27 @@ async function runPassageSearch(assisted = false, hybrid = false) {
       <div class="passage-hit">
         <div class="passage-meta">
           <span><b>${esc(h.title || "Untitled")}</b> <span class="badge done">p. ${h.page}</span></span>
-          <a class="btn small-btn" href="/api/papers/${h.paper_id}/pdf#page=${h.page}" target="_blank">Open PDF p. ${h.page}</a>
+          <a class="btn small-btn passage-open-pdf" href="/api/papers/${h.paper_id}/pdf#page=${h.page}" target="_blank">Preview p. ${h.page}</a>
         </div>
         <div class="passage-snippet">${esc(h.text.slice(0, 320))}${h.text.length > 320 ? "…" : ""}</div>
       </div>`).join("")}`;
   box.hidden = false;
+  box.querySelectorAll(".passage-open-pdf").forEach((a, idx) => {
+    a.onclick = (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      const h = r.results[idx];
+      if (!h) return;
+      openPdfArtifact({
+        paperId: h.paper_id,
+        page: h.page,
+        title: h.title || "Untitled",
+        subtitle: `${r.mode} search match`,
+        excerpt: h.text || "",
+        excerptLabel: `Matched excerpt · p. ${h.page}`,
+      });
+    };
+  });
 }
 $("#passage-search-form").onsubmit = (e) => { e.preventDefault(); runPassageSearch().catch((err) => toast(err.message)); };
 $("#search-assisted").onclick = () => runPassageSearch(true).catch(err => toast(err.message));
@@ -348,7 +364,8 @@ function renderDrawer() {
     <label>Abstract<textarea data-k="abstract" rows="5">${esc(p.abstract)}</textarea></label>
     <div class="actions">
       <button class="btn primary" id="d-save">Save</button>
-      <a class="btn" href="/api/papers/${p.id}/pdf" target="_blank">Open PDF</a>
+      <button type="button" class="btn" id="d-preview-pdf">Preview PDF</button>
+      <a class="btn" href="/api/papers/${p.id}/pdf" target="_blank">Open PDF ↗</a>
       <button class="btn" id="d-reindex">Reindex pages</button>
       ${p.passages > p.embedded && !buildingVectors(p) ? '<button class="btn" id="d-vectors">Build semantic index</button>' : ""}
       <button class="btn" id="d-chat">Ask about this paper</button>
@@ -361,6 +378,12 @@ function renderDrawer() {
     <div class="muted small">File: ${esc(p.filename)}${p.citekey ? " · citekey: " + esc(p.citekey) : ""} · added ${esc((p.added_at || "").replace("T", " "))}</div>`;
   $("#drawer-body").querySelectorAll("[data-k]").forEach((el) => (el.oninput = () => (drawerDirty = true)));
   $("#d-save").onclick = saveDrawer;
+  $("#d-preview-pdf").onclick = () => openPdfArtifact({
+    paperId: p.id,
+    page: 1,
+    title: p.title || p.filename,
+    subtitle: authorShort(p.authors) + (p.year ? ` (${p.year})` : ""),
+  });
   if ($("#d-vectors")) $("#d-vectors").onclick = () => queueVectors(p).catch(err => toast(err.message));
   $("#d-reindex").onclick = async () => {
     await api(`/api/papers/${p.id}/reindex`, { method: "POST" });
@@ -453,9 +476,14 @@ async function openPage(path) {
   document.querySelectorAll(".wiki-item").forEach((el) => el.classList.toggle("active", el.dataset.page === path));
   if (currentTab === "wiki") document.getElementById("main").scrollTo({ top: 0 });
 }
-function bindWikilinks(root) {
+function bindWikilinks(root, { inArtifact = false } = {}) {
   root.querySelectorAll("a.wikilink").forEach((a) => (a.onclick = (e) => {
-    e.preventDefault(); currentPage = a.dataset.page; if (currentTab !== "wiki") showTab("wiki"); else openPage(a.dataset.page);
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    const page = a.dataset.page;
+    if (!page) return;
+    if (inArtifact) { openWikiArtifact(page); return; }
+    currentPage = page; if (currentTab !== "wiki") showTab("wiki"); else openPage(page);
   }));
 }
 function showEditor(on) {
@@ -780,7 +808,7 @@ function renderSuggestButton() {
   };
 }
 function bindChat() {
-  bindWikilinks($("#chat-log"));
+  bindWikilinks($("#chat-log"), { inArtifact: true });
   $("#chat-log").querySelectorAll(".save-chat").forEach((b) => (b.onclick = async () => {
     const r = await api(`/api/chats/${b.dataset.id}/save`, { method: "POST" }); toast("Saved to wiki as " + r.path); loadChats();
   }));
@@ -793,17 +821,28 @@ function showCite(e, b) {
   e.stopPropagation();
   const c = chatRows.find((x) => x.id === +b.dataset.chat); const s = (c?.citations || []).find((x) => x.n === +b.dataset.n);
   if (!s) return;
-  const pop = $("#cite-pop");
-  let action = "";
-  if (s.type === "paper") action = `<a class="btn small-btn" target="_blank" href="/api/papers/${s.paper_id}/pdf#page=${s.page}">Open PDF at page ${s.page}</a>`;
-  if (s.type === "wiki") action = `<a class="btn small-btn wikilink" data-page="${esc(s.path)}">Open wiki page</a>`;
-  if (s.type === "note") action = `<button class="btn small-btn" onclick="openNote(${s.note_id})">Open note</button>`;
-  pop.innerHTML = `<div class="cp-head"><b>[${s.n}] ${esc(s.label)}</b><button class="icon" onclick="$('#cite-pop').hidden=true">✕</button></div>
-    <div class="cp-title muted small">${esc(s.title || "")}</div><blockquote>${esc(s.text)}</blockquote>${action}`;
-  pop.hidden = false; bindWikilinks(pop);
-  const r = b.getBoundingClientRect();
-  pop.style.left = Math.min(window.innerWidth - 500, Math.max(270, r.left - 40)) + "px";
-  pop.style.top = Math.min(window.innerHeight - 340, r.bottom + 8) + "px";
+  $("#cite-pop").hidden = true;
+  if (s.type === "paper") {
+    openPdfArtifact({
+      paperId: s.paper_id,
+      page: s.page,
+      title: s.title || s.label,
+      subtitle: `[${s.n}] ${s.label}`,
+      excerpt: s.text || "",
+      excerptLabel: `Cited passage [${s.n}] · p. ${s.page}`,
+    });
+    return;
+  }
+  if (s.type === "wiki") {
+    openWikiArtifact(s.path, {
+      excerpt: s.text || "",
+      excerptLabel: `Cited passage [${s.n}] · ${s.label}`,
+    });
+    return;
+  }
+  if (s.type === "note") {
+    openNote(s.note_id);
+  }
 }
 document.addEventListener("click", (e) => { if (!e.target.closest("#cite-pop") && !e.target.closest(".cite")) $("#cite-pop").hidden = true; });
 
@@ -1622,6 +1661,137 @@ $("#sub-test-run").onclick = async () => {
     btn.disabled = false;
   }
 };
+
+// ---------------------------------------------------------------- artifact split preview pane
+let artifactWikiPath = null;
+let artifactSeq = 0;
+
+function closeArtifact() {
+  artifactSeq++;
+  artifactWikiPath = null;
+  document.body.classList.remove("artifact-open");
+  $("#artifact-pane").hidden = true;
+  $("#artifact-resizer").hidden = true;
+  $("#art-pdf").src = "about:blank";
+  $("#art-wiki").innerHTML = "";
+}
+
+function showArtifactExcerpt(excerpt, excerptLabel) {
+  const box = $("#art-excerpt");
+  if (excerpt && excerpt.trim()) {
+    $("#art-excerpt-label").textContent = excerptLabel || "Cited excerpt";
+    $("#art-excerpt-text").textContent = excerpt.trim();
+    box.hidden = false;
+  } else {
+    box.hidden = true;
+  }
+}
+
+function openPdfArtifact({ paperId, page = 1, title = "PDF", subtitle = "", excerpt = "", excerptLabel = "" }) {
+  artifactSeq++;
+  artifactWikiPath = null;
+  closeDrawer();
+  const pageNum = page || 1;
+  $("#art-badge").textContent = page ? `PDF · p. ${page}` : "PDF";
+  $("#art-title").textContent = title || "PDF";
+  $("#art-sub").textContent = subtitle || "";
+  $("#art-jump-wiki").hidden = true;
+  const ext = $("#art-open-ext");
+  ext.href = `/api/papers/${paperId}/pdf${page ? "#page=" + page : ""}`;
+  ext.hidden = false;
+  showArtifactExcerpt(excerpt, excerptLabel);
+  $("#art-wiki-wrap").hidden = true;
+  $("#art-pdf-wrap").hidden = false;
+  $("#art-pdf").src = `/api/papers/${paperId}/pdf?page=${pageNum}&_=${Date.now()}#page=${pageNum}`;
+  $("#artifact-resizer").hidden = false;
+  $("#artifact-pane").hidden = false;
+  document.body.classList.add("artifact-open");
+}
+
+async function openWikiArtifact(path, { excerpt = "", excerptLabel = "" } = {}) {
+  const seq = ++artifactSeq;
+  if (!currentProject || !path) return;
+  closeDrawer();
+  artifactWikiPath = path;
+  $("#art-badge").textContent = "Wiki";
+  $("#art-title").textContent = path;
+  $("#art-sub").textContent = "Loading…";
+  $("#art-jump-wiki").hidden = false;
+  $("#art-open-ext").hidden = true;
+  showArtifactExcerpt(excerpt, excerptLabel);
+  $("#art-pdf-wrap").hidden = true;
+  $("#art-pdf").src = "about:blank";
+  $("#art-wiki").innerHTML = `<p class="muted"><span class="spin">◌</span> Loading wiki page…</p>`;
+  $("#art-wiki-wrap").hidden = false;
+  $("#artifact-resizer").hidden = false;
+  $("#artifact-pane").hidden = false;
+  document.body.classList.add("artifact-open");
+
+  try {
+    const r = await api(`/api/projects/${currentProject.id}/wiki/page?path=${encodeURIComponent(path)}`);
+    if (seq !== artifactSeq) return;
+    const m = r.meta || {};
+    $("#art-title").textContent = m.title || path;
+    const metaParts = [m.type, m.updated ? "updated " + m.updated : "", Array.isArray(m.sources) ? m.sources.length + " source(s)" : ""].filter(Boolean);
+    $("#art-sub").textContent = metaParts.join(" · ");
+    $("#art-wiki").innerHTML = r.html;
+    bindWikilinks($("#art-wiki"), { inArtifact: true });
+    $("#art-wiki-wrap").scrollTo({ top: 0 });
+  } catch (e) {
+    if (seq !== artifactSeq) return;
+    $("#art-sub").textContent = "Error";
+    $("#art-wiki").innerHTML = `<p class="error">${esc(e.message)}</p>`;
+  }
+}
+
+$("#art-close").onclick = closeArtifact;
+$("#art-excerpt-close").onclick = () => { $("#art-excerpt").hidden = true; };
+$("#art-jump-wiki").onclick = () => {
+  if (!artifactWikiPath) return;
+  const target = artifactWikiPath;
+  currentPage = target;
+  closeArtifact();
+  showTab("wiki");
+};
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && document.body.classList.contains("artifact-open") && !document.querySelector("dialog[open]")) {
+    closeArtifact();
+  }
+});
+
+(function initArtifactResizer() {
+  const resizer = $("#artifact-resizer");
+  const pane = $("#artifact-pane");
+  if (!resizer || !pane) return;
+  try {
+    const saved = parseInt(localStorage.getItem("litlab_artifact_w"), 10);
+    if (Number.isFinite(saved) && saved >= 340) {
+      document.documentElement.style.setProperty("--artifact-w", `${saved}px`);
+    }
+  } catch {}
+  let dragging = false;
+  resizer.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    dragging = true;
+    document.body.classList.add("resizing-artifact");
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!dragging) return;
+    const maxW = Math.max(340, Math.min(Math.floor(window.innerWidth * 0.72), window.innerWidth - 320));
+    const width = Math.max(340, Math.min(maxW, Math.round(window.innerWidth - e.clientX)));
+    document.documentElement.style.setProperty("--artifact-w", `${width}px`);
+  });
+  window.addEventListener("mouseup", () => {
+    if (!dragging) return;
+    dragging = false;
+    document.body.classList.remove("resizing-artifact");
+    try {
+      const width = Math.round(pane.getBoundingClientRect().width);
+      if (width >= 340) localStorage.setItem("litlab_artifact_w", String(width));
+    } catch {}
+  });
+})();
 
 // ---------------------------------------------------------------- disclaimer
 function openDisclaimer() { $("#disclaimer-dialog").showModal(); }

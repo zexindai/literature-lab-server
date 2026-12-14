@@ -225,6 +225,39 @@
   <div id="drop-overlay" hidden><div>Drop PDFs to add them to <b id="drop-project"></b></div></div>
 </main>
 
+<div id="artifact-resizer" class="artifact-resizer" hidden role="separator" aria-orientation="vertical" aria-label="Resize preview panel" title="Drag to resize"></div>
+<aside id="artifact-pane" class="artifact-pane" hidden aria-label="Source preview">
+  <div class="artifact-head">
+    <div class="artifact-meta">
+      <span id="art-badge" class="badge done">PDF</span>
+      <div class="artifact-titles">
+        <div id="art-title" class="artifact-title">Preview</div>
+        <div id="art-sub" class="muted small"></div>
+      </div>
+    </div>
+    <div class="artifact-actions">
+      <button type="button" class="btn small-btn" id="art-jump-wiki" hidden>Open in Wiki</button>
+      <a class="btn small-btn" id="art-open-ext" target="_blank" rel="noopener" hidden>Open tab ↗</a>
+      <button type="button" class="icon" id="art-close" title="Close preview (Esc)" aria-label="Close preview">✕</button>
+    </div>
+  </div>
+  <div id="art-excerpt" class="artifact-excerpt" hidden>
+    <div class="artifact-excerpt-head">
+      <span id="art-excerpt-label" class="small muted"></span>
+      <button type="button" class="icon small-icon" id="art-excerpt-close" title="Hide excerpt" aria-label="Hide excerpt">✕</button>
+    </div>
+    <blockquote id="art-excerpt-text"></blockquote>
+  </div>
+  <div class="artifact-body">
+    <div id="art-pdf-wrap" class="artifact-pdf-wrap" hidden>
+      <iframe id="art-pdf" class="artifact-iframe" title="PDF preview"></iframe>
+    </div>
+    <div id="art-wiki-wrap" class="artifact-wiki-wrap" hidden>
+      <article id="art-wiki" class="prose artifact-prose"></article>
+    </div>
+  </div>
+</aside>
+
 <!-- paper drawer -->
 <aside id="drawer" hidden>
   <div class="drawer-head">
