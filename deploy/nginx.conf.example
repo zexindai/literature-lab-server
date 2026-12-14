@@ -1,5 +1,5 @@
 # Nginx HTTPS + Basic Auth reverse proxy example for Literature Lab.
-# Requirements (see doc/ARCHITECTURE.md §5):
+# Requirements (see doc/DEPLOYMENT.md §2):
 # - HTTPS only (HTTP redirects to HTTPS).
 # - Authentication covers both "/" and all "/api/*" routes.
 # - Password file uses bcrypt (`htpasswd -B` or `scripts/generate_htpasswd.py`) with mode 0640 readable only by the Nginx worker group.

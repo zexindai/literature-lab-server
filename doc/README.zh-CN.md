@@ -4,8 +4,6 @@
 
 基于 [DriesFaems/literature_lab](https://github.com/DriesFaems/literature_lab)（MIT 协议，固定基线提交 `5bb5220`）改造的自托管服务器版学术文献管理与 Markdown Wiki 应用，保留 FastAPI、SQLite（FTS5）、PyMuPDF 按页解析、本地项目 Wiki 与可选本地 Ollama 模式，加固服务端安全边界，并新增**标准 OpenAI API 客户端**（`/v1/models`、`/v1/responses` 主链路与 `/v1/chat/completions` 回退，以及可选 `/v1/embeddings`）。将 `OPENAI_BASE_URL` 指向任意标准 OpenAI API 端点即可使用；接入 OpenAI/ChatGPT 订阅时，指向独立部署的 **`llm-bridge`** 网关。不配置外部接口时，PDF 管理、元数据编辑与 SQLite 按页检索可完全离线运行。
 
-详细系统边界、接口契约与安全约束见 [ARCHITECTURE.zh-CN.md](ARCHITECTURE.zh-CN.md)。
-
 ## 核心特性
 
 - **标准 OpenAI 接口客户端**：通过标准 HTTP(S) 调用 `GET /v1/models`、`POST /v1/responses`（遇到仅支持 Chat Completions 的端点会在流前自动回退到 `POST /v1/chat/completions`），并统一记录 token 用量；也保留本地 Ollama 模式（`LITERATURE_LAB_LLM_PROVIDER=ollama`）。
@@ -15,6 +13,38 @@
 - **可恢复 Wiki 与引文问答**：Schema 校验的 Markdown Wiki 生成、长文分段、页码引用校验、SQLite 步骤检查点（限流或中断后可恢复并复用已完成步骤），以及可选概念页与综述批处理。
 - **模型状态、用量审计与断流保护**：界面 **OpenAI model & status…** 面板支持拉取 `/v1/models`（自动过滤向量模型）或手动填写模型 ID、发起流式测试（`POST /api/llm/test-stream`）、限额/限流暂停与确认恢复（`POST /api/llm/resume`）、每次请求 token 用量持久化（`GET /api/llm/usage`），以及断流 `result_unknown` 防重放保护。
 - **容器与反代隔离**：Docker 容器以只读根文件系统、非 root 用户 `10002:10002` 与丢弃全部 capabilities 运行，仅绑定 `127.0.0.1:8765`，通过 Nginx HTTPS + bcrypt Basic Auth 反代对外提供服务并剥离 `Authorization` 请求头。
+
+## 系统架构
+
+```mermaid
+flowchart LR
+    B["浏览器"] -->|"HTTPS"| N["HTTPS 反代与认证"]
+    N -->|"127.0.0.1:8765"| L["Literature Lab · FastAPI"]
+    L --> P["PDF 解析与元数据"]
+    P -->|"可选 DOI 或标题"| C["Crossref"]
+    P --> D["本地 PDF 与 SQLite"]
+    D -->|"可选批处理"| V["向量队列 · app/embeddings.py"]
+    V <-->|"HTTP/HTTPS /v1/embeddings"| E["标准 OpenAI 向量端点"]
+    D --> R["按页检索 · SQLite FTS5 + 可选 RRF 混合"]
+    R <-->|"可选语义召回"| V
+    R <-->|"用户启用扩词或排序"| A
+    R --> J["问答与 Wiki 任务"]
+    L -->|"用户主动发起"| J
+    J <-->|"检查点、引用与用量"| D
+    J -->|"校验通过后写入"| W["Markdown Wiki"]
+    J <--> A["OpenAI 客户端 · app/openai_client.py"]
+    A <-->|"HTTP/HTTPS /v1/responses 或 /chat/completions"| G["标准 OpenAI 接口端点（如 llm-bridge）"]
+```
+
+### 相对上游的改造
+
+| 上游模块 | 改造说明 |
+|---|---|
+| [app/llm.py](https://github.com/DriesFaems/literature_lab/blob/main/app/llm.py)（新增 `app/openai_client.py`、`app/errors.py`） | 保留 `chat`、`chat_json`、`chat_page` 统一调用界面；将远程生成接入标准 OpenAI API 客户端与脱敏错误/审计事件，并与检索状态隔离 |
+| [app/metadata.py](https://github.com/DriesFaems/literature_lab/blob/main/app/metadata.py) | 保留 PDF 属性及可选 Crossref 查询；DOI 匹配失败时默认转人工确认，不自动发送论文前两页 |
+| [app/retrieval.py](https://github.com/DriesFaems/literature_lab/blob/main/app/retrieval.py)（新增 `app/embeddings.py`） | 保留本地 FTS5 与中文/短语回退检索；新增可选远程 `/v1/embeddings` 索引与 RRF 混合检索，未配置或故障时自动降级。问答强制校验返回引用编号并按来源范围隔离历史 |
+| [app/worker.py](https://github.com/DriesFaems/literature_lab/blob/main/app/worker.py) 与 [app/wiki.py](https://github.com/DriesFaems/literature_lab/blob/main/app/wiki.py)（新增 `app/steps.py`） | 初始配置设为 `auto_ingest=false`，新增独立向量队列 `vector_q`；用户手动发起 Wiki 分析，长文分段提交并按论文与步骤哈希复用检查点；概念与综述更新设为可选批处理 |
+| [app/static/app.js](https://github.com/DriesFaems/literature_lab/blob/main/app/static/app.js) | 自动推荐问题改为点击触发；展示 OpenAI 端点状态、混合检索开关、token 用量摘要、暂停原因及恢复指引 |
 
 ## 为什么向量模型选择 Gemini？
 
@@ -71,7 +101,6 @@ python3 -m venv .venv
 
 ## 文档导航与许可
 
-- [ARCHITECTURE.zh-CN.md](ARCHITECTURE.zh-CN.md)（[English](ARCHITECTURE.md)）— 系统架构、数据边界与隐私安全设计
 - [DEPLOYMENT.zh-CN.md](DEPLOYMENT.zh-CN.md)（[English](DEPLOYMENT.md)）— Docker 部署、Nginx HTTPS 反代、标准 OpenAI API / `llm-bridge` 与可选 Ollama 配置
 - [README.md](../README.md) — English README
 - [LICENSE](../LICENSE) — MIT 协议（Copyright 2026 Dries Faems）

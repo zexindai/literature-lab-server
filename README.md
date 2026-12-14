@@ -6,8 +6,6 @@ A self-hosted, server-ready academic literature manager and Markdown Wiki adapte
 
 This repository retains the FastAPI backend, SQLite (FTS5), PyMuPDF page-aware PDF parser, local project Markdown Wiki, and optional local Ollama support, while hardening the server boundary and adding a **Standard OpenAI API client** (`/v1/models`, `/v1/responses` with `/v1/chat/completions` fallback, and optional `/v1/embeddings`). Point `OPENAI_BASE_URL` at any Standard OpenAI API endpoint—or at a separately deployed **`llm-bridge`** gateway to connect an OpenAI/ChatGPT subscription. Without an external endpoint configured, PDF management, metadata editing, and SQLite page search run offline.
 
-Detailed architecture boundaries, API behavior, and security rules are documented in [doc/ARCHITECTURE.md](doc/ARCHITECTURE.md).
-
 ## Features
 
 - **Standard OpenAI API client**: Connects over standard HTTP(S) (`GET /v1/models`, `POST /v1/responses` with automatic pre-stream fallback to `POST /v1/chat/completions`, plus per-request token usage normalization and persistence). Optional local `ollama` mode is also supported via `LITERATURE_LAB_LLM_PROVIDER=ollama`.
@@ -17,6 +15,38 @@ Detailed architecture boundaries, API behavior, and security rules are documente
 - **Resumable Wiki & cited Q&A**: Schema-validated Markdown Wiki generation with long-paper segmentation, page-citation verification, SQLite step checkpoints for resuming rate-limited or interrupted jobs, and optional concept/overview batch updates.
 - **Model status, usage & safety**: In-app **OpenAI model & status…** dialog for listing `/v1/models` (filtering out embedding models) or entering custom model IDs, streaming synthetic probes (`POST /api/llm/test-stream`), pause/resume handling on rate/usage limits (`POST /api/llm/resume`), per-request token tracking (`GET /api/llm/usage`), and `result_unknown` protection on midstream drops.
 - **Server hardening & proxy boundary**: Container runs with a read-only root filesystem, non-root `10002:10002`, dropped Linux capabilities, and loopback-only binding (`127.0.0.1:8765`), fronted by an HTTPS + bcrypt Basic Auth Nginx template that strips `Authorization` before forwarding.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    B["Browser"] -->|"HTTPS"| N["HTTPS Proxy & Basic Auth"]
+    N -->|"127.0.0.1:8765"| L["Literature Lab · FastAPI"]
+    L --> P["PDF Parsing & Metadata"]
+    P -->|"Optional DOI or Title"| C["Crossref"]
+    P --> D["Local PDFs & SQLite"]
+    D -->|"Optional Batch Queue"| V["Vector Worker · app/embeddings.py"]
+    V <-->|"HTTP/HTTPS /v1/embeddings"| E["Standard OpenAI Embeddings Endpoint"]
+    D --> R["Page Search · SQLite FTS5 + Optional RRF Hybrid"]
+    R <-->|"Optional Semantic Recall"| V
+    R <-->|"User-triggered Expand / Rank"| A
+    R --> J["Q&A & Wiki Tasks"]
+    L -->|"User-initiated"| J
+    J <-->|"Checkpoints, Citations & Usage"| D
+    J -->|"Atomic Write After Validation"| W["Markdown Wiki"]
+    J <--> A["OpenAI Client · app/openai_client.py"]
+    A <-->|"HTTP/HTTPS /v1/responses or /chat/completions"| G["Standard OpenAI API Endpoint (e.g., llm-bridge)"]
+```
+
+### Upstream Adaptations
+
+| Upstream Module | Adaptation |
+|---|---|
+| [app/llm.py](https://github.com/DriesFaems/literature_lab/blob/main/app/llm.py) (with `app/openai_client.py`, `app/errors.py`) | Keeps `chat`, `chat_json`, and `chat_page` contracts; routes remote generation to the Standard OpenAI client with sanitized error mapping and audit logging, cleanly separated from retrieval health |
+| [app/metadata.py](https://github.com/DriesFaems/literature_lab/blob/main/app/metadata.py) | Preserves local PDF metadata inspection and optional Crossref lookup; missing DOIs wait for manual review instead of auto-sending leading PDF pages to an LLM |
+| [app/retrieval.py](https://github.com/DriesFaems/literature_lab/blob/main/app/retrieval.py) (with `app/embeddings.py`) | Keeps SQLite FTS5 and substring fallback; adds optional remote `/v1/embeddings` indexing and RRF fusion; validates Q&A citation bounds and isolates chat history by selected scope |
+| [app/worker.py](https://github.com/DriesFaems/literature_lab/blob/main/app/worker.py) & [app/wiki.py](https://github.com/DriesFaems/literature_lab/blob/main/app/wiki.py) (with `app/steps.py`) | Defaults to `auto_ingest=false` and adds `vector_q`; Wiki builds are user-initiated, segment long PDFs, checkpoint per-step SHA-256 input digests, and make concept/overview updates optional |
+| [app/static/app.js](https://github.com/DriesFaems/literature_lab/blob/main/app/static/app.js) | Converts suggestion pills to click-triggered; shows OpenAI endpoint status, hybrid toggles, per-request token usage, pause notices, and resume controls |
 
 ## Why Gemini Embeddings?
 
@@ -73,7 +103,6 @@ python3 -m venv .venv
 
 ## Documentation & License
 
-- [doc/ARCHITECTURE.md](doc/ARCHITECTURE.md) ([简体中文](doc/ARCHITECTURE.zh-CN.md)) — System architecture, data boundaries, and privacy/security design
 - [doc/DEPLOYMENT.md](doc/DEPLOYMENT.md) ([简体中文](doc/DEPLOYMENT.zh-CN.md)) — Docker, Nginx HTTPS Basic Auth, Standard OpenAI API / `llm-bridge`, and optional Ollama setup
 - [doc/README.zh-CN.md](doc/README.zh-CN.md) — Simplified Chinese README
 - [LICENSE](LICENSE) — MIT License (Copyright 2026 Dries Faems)
