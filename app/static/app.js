@@ -65,6 +65,10 @@ function openProjectDialog(p = null) {
   d._project = p; d.showModal();
 }
 $("#new-project").onclick = () => openProjectDialog();
+$("#empty-new-project").onclick = () => openProjectDialog();
+$("#edit-project-btn").onclick = () => openProjectDialog(currentProject);
+$("#schema-btn").onclick = () => openSchema();
+$("#drawer-close").onclick = () => closeDrawer();
 $("#project-dialog").addEventListener("close", async () => {
   const d = $("#project-dialog");
   if (d.returnValue !== "ok") return;
@@ -446,7 +450,7 @@ function renderWikiTree() {
     const items = wikiPages.filter(fn).filter((p) => !q || (p.title + " " + p.summary).toLowerCase().includes(q))
       .sort((a, b) => a.title.localeCompare(b.title));
     if (!items.length) return "";
-    return `<div class="wiki-group">${label} (${items.length})</div>` + items.map((p) =>
+    return `<div class="wiki-group">${esc(label)} (${items.length})</div>` + items.map((p) =>
       `<div class="wiki-item ${p.path === currentPage ? "active" : ""}" data-page="${esc(p.path)}" title="${esc(p.summary)}">${esc(p.title)}</div>`).join("");
   }).join("");
   $("#wiki-tree").querySelectorAll(".wiki-item").forEach((el) => (el.onclick = () => openPage(el.dataset.page)));
@@ -1890,6 +1894,7 @@ document.addEventListener("keydown", (e) => {
 
 // ---------------------------------------------------------------- disclaimer
 function openDisclaimer() { $("#disclaimer-dialog").showModal(); }
+$("#disclaimer-link").onclick = (e) => { e.preventDefault(); openDisclaimer(); };
 
 // ---------------------------------------------------------------- Claude UI helpers: sidebar collapse, theme toggle, composer auto-grow
 (function initClaudeUiHelpers() {

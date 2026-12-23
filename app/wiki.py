@@ -11,6 +11,7 @@ Layout per project:
                      (default: concepts/; e.g. methods/, findings/, theories/)
   wiki/queries/      saved answers
 """
+import html
 import json
 import os
 import tempfile
@@ -20,6 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 import markdown as md
+import nh3
 
 from . import db, library, llm, openai_client, pdftools, steps
 from .config import CFG
@@ -80,7 +82,12 @@ def write_page(path: Path, fm: dict, body: str, snapshot_reason: str = "model", 
     if snapshot:
         globals()["snapshot"](path, snapshot_reason)
     lines = ["---"] + [f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in fm.items()] + ["---", ""]
-    content = "\n".join(lines) + body.strip() + "\n"
+    write_text_atomic(path, "\n".join(lines) + body.strip() + "\n")
+
+
+def write_text_atomic(path: Path, content: str):
+    """Write via temp file + rename: crash-safe, and every write gets a new inode (see list_pages cache)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
     f = tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8")
     try:
         with f:
@@ -105,10 +112,41 @@ def page_title(fm: dict, body: str, fallback: str) -> str:
     return m.group(1).strip() if m else fallback
 
 
+# list_pages() is called on every render, index rebuild and request that needs link targets. Reading every
+# page each time made those O(pages) file reads; cache per wiki folder and re-read only when a stat changes
+# (path, size, mtime or inode: atomic replaces change the inode). External edits (e.g. Obsidian) still show up.
+_PAGES_CACHE: dict[Path, tuple[tuple, list[dict]]] = {}
+_PAGES_LOCK = threading.Lock()
+
+
+def _copy_pages(pages: list[dict]) -> list[dict]:
+    return [{**p, "sources": list(p["sources"]) if isinstance(p["sources"], list) else p["sources"]} for p in pages]
+
+
 def list_pages(project: dict) -> list[dict]:
     w = library.wiki_dir(project)
+    files = sorted(w.rglob("*.md"))
+    sig = []
+    for f in files:
+        try:
+            st = f.stat()
+        except FileNotFoundError:  # removed while scanning
+            continue
+        sig.append((f, st.st_mtime_ns, st.st_size, st.st_ino))
+    sig = tuple(sig)
+    with _PAGES_LOCK:
+        hit = _PAGES_CACHE.get(w)
+        if hit and hit[0] == sig:
+            return _copy_pages(hit[1])
+    pages = _read_pages(w, [f for f, *_ in sig])
+    with _PAGES_LOCK:
+        _PAGES_CACHE[w] = (sig, pages)
+    return _copy_pages(pages)
+
+
+def _read_pages(w: Path, files: list[Path]) -> list[dict]:
     out = []
-    for p in sorted(w.rglob("*.md")):
+    for p in files:
         rel = p.relative_to(w).with_suffix("").as_posix()
         fm, body = read_page(p)
         folder = rel.split("/")[0] if "/" in rel else ""
@@ -190,7 +228,11 @@ def rebuild_index(project: dict):
         if qs:
             out += ["", f"## Saved questions ({len(qs)})"]
             out += [f"- [[{p['path']}|{p['title']}]]" for p in qs]
-        (library.wiki_dir(project) / "index.md").write_text("\n".join(out) + "\n", encoding="utf-8")
+        target = library.wiki_dir(project) / "index.md"
+        content = "\n".join(out) + "\n"
+        # Called on every wiki listing: skip the write (and the cache invalidation it causes) when nothing changed.
+        if not target.exists() or target.read_text(encoding="utf-8") != content:
+            write_text_atomic(target, content)
 
 
 # ---------------------------------------------------------------- settings (user-adjustable)
@@ -917,7 +959,7 @@ def lint(project: dict, use_llm: bool = True, on_step=None) -> str:
     step("saving", issues=n_issues)
     health.record(project, findings, full=use_llm)
     with WRITE_LOCK:
-        (w / "lint-report.md").write_text(report, encoding="utf-8")
+        write_text_atomic(w / "lint-report.md", report)
     append_log(project, "lint", f"{len(broken)} broken links, {len(orphans)} orphans"
                + (f", {n_issues} model suggestions" if use_llm else ""))
     return report
@@ -926,22 +968,54 @@ def lint(project: dict, use_llm: bool = True, on_step=None) -> str:
 # ---------------------------------------------------------------- rendering
 
 
-def render(project: dict, text: str) -> str:
-    _, body = split_frontmatter(text)
+# Rendered pages carry text from untrusted PDFs, metadata services and model output, and the front end inserts
+# the result as HTML. Everything that leaves render() goes through this allowlist (no scripts, event handlers,
+# styles or non-http(s) URLs).
+_SAFE_TAGS = {
+    "a", "abbr", "b", "blockquote", "br", "code", "dd", "del", "details", "div", "dl", "dt", "em",
+    "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "kbd", "li", "mark", "ol", "p", "pre", "q", "s",
+    "small", "span", "strong", "sub", "summary", "sup", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "u", "ul",
+}
+_SAFE_ATTRS = {
+    "*": {"title"},
+    "a": {"href", "class", "data-page"},
+    "code": {"class"},
+    "img": {"src", "alt"},
+    "ol": {"start"},
+    "td": {"align"},
+    "th": {"align"},
+}
+
+
+def sanitize_html(raw: str) -> str:
+    return nh3.clean(raw, tags=_SAFE_TAGS, attributes=_SAFE_ATTRS, url_schemes={"http", "https", "mailto"})
+
+
+def render_context(project: dict) -> dict:
+    """Link targets and labels for render(). Build once when rendering many texts in one request."""
     pages = list_pages(project)
-    known = {p["path"] for p in pages}
     names = {p["path"]: p["title"] for p in pages if "/" in p["path"]}
     names.update({f"sources/{r['citekey']}": author_label(r) for r in db.query(
-        "SELECT * FROM papers WHERE project_id = ?", (project["id"],)) if r["citekey"]})
+        "SELECT citekey, authors, year FROM papers WHERE project_id = ?", (project["id"],)) if r["citekey"]})
+    return {"known": {p["path"] for p in pages}, "names": names}
+
+
+def render(project: dict, text: str, ctx: dict | None = None) -> str:
+    """Markdown -> sanitised HTML."""
+    _, body = split_frontmatter(text)
+    ctx = ctx or render_context(project)
+    known, names = ctx["known"], ctx["names"]
 
     def repl(m):
         target = m.group(1).strip().removesuffix(".md")
         label = (m.group(2) or names.get(target) or target.split("/")[-1]).strip()
         cls = "wikilink" if target in known else "wikilink broken"
-        return f'<a href="#" class="{cls}" data-page="{target}">{label}</a>'
+        return f'<a href="#" class="{cls}" data-page="{html.escape(target)}">{html.escape(label)}</a>'
 
     body = LINK_RE.sub(repl, body)
-    return md.markdown(body, extensions=["tables", "fenced_code", "sane_lists"])
+    out = md.markdown(body, extensions=["tables", "fenced_code", "sane_lists"],
+                      extension_configs={"tables": {"use_align_attribute": True}})
+    return sanitize_html(out)
 
 
 
@@ -1043,7 +1117,7 @@ def restore_version(project: dict, rel: str, vid: str):
     path = resolve_page(project, rel)
     with WRITE_LOCK:
         snapshot(path, "before restore")
-        path.write_text(raw, encoding="utf-8")
+        write_text_atomic(path, raw)
     rebuild_index(project)
     append_log(project, "restore", f"[[{rel.removesuffix('.md')}]] to version {vid[:15]}")
 
@@ -1063,7 +1137,7 @@ def _relink(project: dict, old: str, new: str | None, new_label: str | None = No
         if txt2 != txt:
             with WRITE_LOCK:
                 snapshot(f, "relink")
-                f.write_text(txt2, encoding="utf-8")
+                write_text_atomic(f, txt2)
 
 
 def rename_page(project: dict, rel: str, new_title: str) -> str:

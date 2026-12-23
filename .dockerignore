@@ -4,5 +4,6 @@
 !LICENSE
 !app/*.py
 !app/static/app.js
+!app/static/boot.js
 !app/static/index.html
 !app/static/style.css

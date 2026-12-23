@@ -6,7 +6,7 @@ RUN python -m pip install --no-cache-dir --disable-pip-version-check -r requirem
     && useradd -u 10002 -g 10002 -M -s /usr/sbin/nologin litlab \
     && install -d -o 10002 -g 10002 -m 0750 /var/lib/literature-lab
 COPY app/*.py app/
-COPY app/static/app.js app/static/index.html app/static/style.css app/static/
+COPY app/static/app.js app/static/boot.js app/static/index.html app/static/style.css app/static/
 COPY config.example.json LICENSE ./
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

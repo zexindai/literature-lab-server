@@ -5,9 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Literature Lab</title>
   <link rel="stylesheet" href="/static/style.css?v=11">
-  <script>
-    try { if (localStorage.getItem("litlab_theme") === "dark") document.documentElement.dataset.theme = "dark"; } catch {}
-  </script>
+  <script src="/static/boot.js"></script>
 </head>
 <body>
 <aside id="sidebar">
@@ -31,7 +29,7 @@
   </div>
   <div class="side-footer">
     <button type="button" class="side-footer-btn" id="theme-toggle" title="Switch light or dark theme">Dark mode</button>
-    <a id="disclaimer-link" class="side-link" onclick="openDisclaimer()">Disclaimer</a>
+    <a id="disclaimer-link" class="side-link" href="#">Disclaimer</a>
   </div>
 </aside>
 <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
@@ -47,7 +45,7 @@
     <h1>Welcome</h1>
     <p>Create a project for each research project or paper you are writing. Then drop the PDFs you read into it.
       PDF parsing and page-level keyword search run locally. Crossref metadata lookup is optional.</p>
-    <button class="btn primary" onclick="openProjectDialog()">Create your first project</button>
+    <button class="btn primary" id="empty-new-project">Create your first project</button>
   </section>
 
   <section id="project-view" hidden>
@@ -57,8 +55,8 @@
         <p id="project-desc" class="muted"></p>
       </div>
       <div class="head-actions">
-        <button class="btn" onclick="openProjectDialog(currentProject)">Edit</button>
-        <button class="btn" onclick="openSchema()">Wiki rules</button>
+        <button class="btn" id="edit-project-btn">Edit</button>
+        <button class="btn" id="schema-btn">Wiki rules</button>
         <div class="menu">
           <button class="btn">Export ▾</button>
           <div class="menu-items">
@@ -264,7 +262,7 @@
 <aside id="drawer" hidden>
   <div class="drawer-head">
     <h2>Paper details</h2>
-    <button class="icon" onclick="closeDrawer()">✕</button>
+    <button class="icon" id="drawer-close">✕</button>
   </div>
   <div id="drawer-body"></div>
 </aside>
@@ -547,14 +545,6 @@
 </dialog>
 
 <div id="toast" hidden></div>
-<script>
-  // Shows any script error on screen, so problems are visible instead of buttons silently doing nothing.
-  window.addEventListener("error", (e) => {
-    const t = document.getElementById("toast"); if (!t) return;
-    t.textContent = "Something went wrong in the page: " + (e.message || e) + " (please send a screenshot)";
-    t.hidden = false; setTimeout(() => (t.hidden = true), 15000);
-  });
-</script>
 <script src="/static/app.js?v=12"></script>
 </body>
 </html>

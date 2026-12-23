@@ -81,6 +81,8 @@ def _vector_loop():
             embeddings.build(pid, lambda s: state.__setitem__("vector_step", s))
             db.update("papers", pid, {"vector_status": "done", "vector_error": ""})
         except Exception as exc:
+            if not isinstance(exc, embeddings.BridgeError):
+                traceback.print_exc()
             error = str(exc) if isinstance(exc, embeddings.BridgeError) else "Semantic indexing failed."
             db.update("papers", pid, {"vector_status": "failed", "vector_error": error})
         finally:
@@ -245,6 +247,7 @@ def _wiki_loop():
         try:
             _run_wiki(pid)
         except Exception as exc:
+            traceback.print_exc()
             llm.audit_event(task_type="wiki", status="failed", error_code=type(exc).__name__)
             db.update("papers", pid, {"wiki_status": "failed", "wiki_error": "Wiki build failed. Review the paper and settings."})
         finally:

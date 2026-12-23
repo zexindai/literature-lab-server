@@ -1,16 +1,17 @@
 """FastAPI app: REST API + static front end."""
+import asyncio
 import csv
 import difflib
 import hashlib
 import io
 import json
-import queue
 import re
 import threading
 import time
 import traceback
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
@@ -497,18 +498,21 @@ class AskIn(BaseModel):
 
 
 CITE_RE = re.compile(r"\[(\d{1,2})\]")
+# Sanitised HTML always double-quotes attribute values, so this matches whole tags reliably.
+TAG_RE = re.compile(r'(<(?:[^>"]|"[^"]*")*>)')
 
 
-def chat_view(project: dict, chat: dict) -> dict:
-    html = wiki.render(project, chat["answer"])
+def chat_view(project: dict, chat: dict, ctx: dict | None = None) -> dict:
     cits = {c["n"]: c for c in chat.get("citations") or []}
 
     def repl(m):
         n = int(m.group(1))
         if n not in cits:
             return m.group(0)
-        return f'<button class="cite" data-chat="{chat["id"]}" data-n="{n}">{n}</button>'
-    chat["html"] = CITE_RE.sub(repl, html)
+        return f'<button class="cite" data-chat="{int(chat["id"])}" data-n="{n}">{n}</button>'
+    # Replace markers in text only: never inside a tag, where "[1]" may be part of an attribute value.
+    parts = TAG_RE.split(wiki.render(project, chat["answer"], ctx))
+    chat["html"] = "".join(part if i % 2 else CITE_RE.sub(repl, part) for i, part in enumerate(parts))
     return chat
 
 
@@ -530,6 +534,10 @@ def ask(pid: int, body: AskIn):
     return chat_view(project, chat)
 
 
+class _AskCancelled(Exception):
+    """The client went away: stop generating so no quota is spent on an answer nobody will see."""
+
+
 @app.post("/api/projects/{pid}/ask/stream")
 def ask_stream(pid: int, body: AskIn):
     project = project_or_404(pid)
@@ -539,46 +547,54 @@ def ask_stream(pid: int, body: AskIn):
     if body.mode not in ("papers", "wiki", "both"):
         raise HTTPException(400, "mode must be papers, wiki or both")
 
-    q: queue.Queue = queue.Queue()
-    disconnected = threading.Event()
-    sentinel = object()
+    async def _sse():
+        # An async generator, so a client disconnect cancels it at the await below and `finally` runs right away.
+        # The generation thread then aborts at its next status/delta event; nothing is saved to the chat history.
+        loop = asyncio.get_running_loop()
+        events: asyncio.Queue = asyncio.Queue()
+        disconnected = threading.Event()
 
-    def emit(kind: str, payload: dict) -> None:
-        if not disconnected.is_set():
-            q.put((kind, payload))
+        def put(item) -> None:
+            try:
+                loop.call_soon_threadsafe(events.put_nowait, item)
+            except RuntimeError:  # event loop already closed (shutdown)
+                disconnected.set()
 
-    def _run() -> None:
+        def progress(kind: str, payload: dict) -> None:
+            if disconnected.is_set():
+                raise _AskCancelled()
+            put((kind, payload))
+
+        def _run() -> None:
+            try:
+                chat = wiki.ask(
+                    project,
+                    question,
+                    mode=body.mode,
+                    paper_ids=body.paper_ids,
+                    assisted=body.assisted,
+                    include_notes=body.include_notes,
+                    semantic=body.semantic,
+                    web_search=body.web_search,
+                    on_status=lambda stage, message: progress("status", {"stage": stage, "message": message}),
+                    on_delta=lambda text: progress("delta", {"text": text}),
+                )
+                put(("done", chat_view(project, chat)))
+            except _AskCancelled:
+                print(f"[ask] project {pid}: client disconnected; generation stopped, answer not saved")
+            except llm.SubscriptionError as exc:
+                put(("error", exc.to_dict()))
+            except llm.LLMError as exc:
+                put(("error", {"code": "ask_error", "detail": str(exc)}))
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+                put(("error", {"code": "internal_error", "detail": "Request failed."}))
+            finally:
+                put(None)
+
+        threading.Thread(target=_run, daemon=True, name=f"ask-stream-{pid}").start()
         try:
-            chat = wiki.ask(
-                project,
-                question,
-                mode=body.mode,
-                paper_ids=body.paper_ids,
-                assisted=body.assisted,
-                include_notes=body.include_notes,
-                semantic=body.semantic,
-                web_search=body.web_search,
-                on_status=lambda stage, message: emit("status", {"stage": stage, "message": message}),
-                on_delta=lambda text: emit("delta", {"text": text}),
-            )
-            emit("done", chat_view(project, chat))
-        except llm.SubscriptionError as exc:
-            emit("error", exc.to_dict())
-        except llm.LLMError as exc:
-            emit("error", {"code": "ask_error", "detail": str(exc)})
-        except Exception:  # noqa: BLE001
-            emit("error", {"code": "internal_error", "detail": "Request failed."})
-        finally:
-            q.put(sentinel)
-
-    threading.Thread(target=_run, daemon=True, name=f"ask-stream-{pid}").start()
-
-    def _sse():
-        try:
-            while True:
-                item = q.get()
-                if item is sentinel:
-                    break
+            while (item := await events.get()) is not None:
                 kind, payload = item
                 yield f"event: {kind}\ndata: {json.dumps(payload, separators=(',', ':'))}\n\n"
         finally:
@@ -594,7 +610,8 @@ def ask_stream(pid: int, body: AskIn):
 @app.get("/api/projects/{pid}/chats")
 def chats(pid: int):
     project = project_or_404(pid)
-    return [chat_view(project, r) for r in db.query("SELECT * FROM chats WHERE project_id = ? ORDER BY id", (pid,))]
+    ctx = wiki.render_context(project)
+    return [chat_view(project, r, ctx) for r in db.query("SELECT * FROM chats WHERE project_id = ? ORDER BY id", (pid,))]
 
 
 @app.delete("/api/projects/{pid}/chats")
@@ -653,8 +670,8 @@ def generate_suggestions(pid: int):
 
 # ------------------------------------------------------------ notes and outputs
 
-def note_view(project: dict, n: dict) -> dict:
-    n["html"] = wiki.render(project, n["body"])
+def note_view(project: dict, n: dict, ctx: dict | None = None) -> dict:
+    n["html"] = wiki.render(project, n["body"], ctx)
     return n
 
 
@@ -667,7 +684,8 @@ class NoteIn(BaseModel):
 @app.get("/api/projects/{pid}/notes")
 def notes(pid: int):
     project = project_or_404(pid)
-    return [note_view(project, n) for n in
+    ctx = wiki.render_context(project)
+    return [note_view(project, n, ctx) for n in
             db.query("SELECT * FROM notes WHERE project_id = ? ORDER BY updated_at DESC, id DESC", (pid,))]
 
 
@@ -1099,6 +1117,11 @@ def podcast_transcript(pid: int, pod: str):
 
 
 NO_CACHE = {"Cache-Control": "no-cache, must-revalidate"}
+# Defence in depth against injected markup: no inline or third-party scripts, no plugins, no external images.
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+       "media-src 'self'; frame-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; "
+       "form-action 'self'; frame-ancestors 'self'")
+STATIC_VERSIONED = ("boot.js", "app.js", "style.css")
 
 
 @app.get("/", include_in_schema=False)
@@ -1106,10 +1129,40 @@ def index():
     # Version the script and stylesheet by their modification time, so the browser never keeps using
     # an old copy after the app is updated.
     html = (STATIC / "index.html").read_text(encoding="utf-8")
-    for name in ("app.js", "style.css"):
+    for name in STATIC_VERSIONED:
         v = int((STATIC / name).stat().st_mtime)
         html = re.sub(rf'/static/{re.escape(name)}(\?v=[^"]*)?"', f'/static/{name}?v={v}"', html)
-    return Response(html, media_type="text/html", headers=NO_CACHE)
+    return Response(html, media_type="text/html", headers={**NO_CACHE, "Content-Security-Policy": CSP})
+
+
+UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _cross_site(request) -> bool:
+    """True for a browser request sent from another site.
+
+    Browsers attach cached Basic Auth credentials to cross-site form posts, and form posts (query-string
+    or multipart endpoints such as upload and ingest) bypass FastAPI's JSON content-type check. Non-browser
+    clients (curl, scripts, tests) send neither header and are unaffected.
+    """
+    site = request.headers.get("sec-fetch-site")
+    if site is not None:
+        return site not in ("same-origin", "none")
+    origin = request.headers.get("origin")
+    if origin is None:
+        return False
+    if origin == "null":
+        return True
+    hosts = {h.strip().lower() for h in (request.headers.get("host", ""),
+                                          request.headers.get("x-forwarded-host", "")) if h.strip()}
+    return urlsplit(origin).netloc.lower() not in hosts
+
+
+@app.middleware("http")
+async def reject_cross_site_writes(request, call_next):
+    if request.method in UNSAFE_METHODS and _cross_site(request):
+        return JSONResponse({"detail": "Cross-site request rejected."}, status_code=403)
+    return await call_next(request)
 
 
 @app.middleware("http")
