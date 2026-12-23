@@ -87,7 +87,7 @@ Configure `OPENAI_BASE_URL` to any Standard OpenAI API endpoint—or point it at
 | `OPENAI_EMBEDDING_MODEL` | Optional model such as `google/gemini-embedding-2`, `google/gemini-embedding-001`, `text-embedding-3-small`, or `text-embedding-3-large` |
 | `OPENAI_EMBEDDING_DIMENSIONS` | Optional vector dimensions (e.g. `3072` or `1536` for `google/gemini-embedding-2`) |
 
-> Keep the legacy Ollama-only variable `LITERATURE_LAB_EMBED_MODEL` empty when using `/v1/embeddings`. If using plaintext HTTP for a gateway URL, restrict it to loopback or a trusted private LAN.
+> Keep the local Ollama embedding variable `LITERATURE_LAB_EMBED_MODEL` (§5) empty when using `/v1/embeddings`. If using plaintext HTTP for a gateway URL, restrict it to loopback or a trusted private LAN.
 
 Verify end-to-end connectivity against a running instance with synthetic text:
 
@@ -99,12 +99,61 @@ Verify end-to-end connectivity against a running instance with synthetic text:
 .venv/bin/python -m scripts.verify_embeddings
 ```
 
-## 5. Optional Local Ollama Mode
+## 5. Local Ollama Mode
 
-To run generation and embeddings completely locally via Ollama, set in `.env`:
+Set these in `.env` (or the environment) and restart. Precedence: environment → `.env` → `config.json` → defaults.
 
-```sh
-LITERATURE_LAB_LLM_PROVIDER=ollama
-LITERATURE_LAB_OLLAMA_URL=http://127.0.0.1:11434
-LITERATURE_LAB_OLLAMA_MODEL=gemma4:26b
-```
+### 5.1 Settings
+
+| Variable | Default | Description |
+|---|---|---|
+| `LITERATURE_LAB_LLM_PROVIDER` | `openai` | `openai` or `ollama` |
+| `LITERATURE_LAB_OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama server; in Docker use `http://host.docker.internal:11434` |
+| `LITERATURE_LAB_OLLAMA_MODEL` | `gemma4:26b` | Generation model (`ollama pull <model>` first) |
+| `LITERATURE_LAB_NUM_CTX` | `32768` | Context window per request (tokens) |
+| `LITERATURE_LAB_THINK` | `false` | Thinking for reasoning models |
+| `LITERATURE_LAB_EMBED_MODEL` | *(empty)* | Local embedding model for semantic search, e.g. `bge-m3`; empty = keyword search only |
+| `LITERATURE_LAB_AUTO_PULL_EMBED_MODEL` | `false` | Pull the embedding model on startup |
+
+### 5.2 Docker Compose
+
+1. Let Ollama on the host accept connections from containers: `sudo systemctl edit ollama`, add the lines below, then `sudo systemctl restart ollama`. Ollama has no authentication; restrict port `11434` to the host and the Docker bridge with a firewall.
+
+   ```ini
+   [Service]
+   Environment="OLLAMA_HOST=0.0.0.0"
+   ```
+
+   For an Ollama container in the same Compose network, use its service name instead, e.g. `http://ollama:11434`.
+
+2. In `.env`:
+
+   ```sh
+   LITERATURE_LAB_LLM_PROVIDER=ollama
+   LITERATURE_LAB_OLLAMA_URL=http://host.docker.internal:11434
+   LITERATURE_LAB_OLLAMA_MODEL=gemma4:26b
+   ```
+
+3. `docker compose up -d`
+
+4. Check connectivity:
+
+   ```sh
+   docker compose exec literature-lab python -c "import urllib.request; print(urllib.request.urlopen('http://host.docker.internal:11434/api/tags', timeout=3).status)"
+   ```
+
+### 5.3 Without Docker
+
+Use the same `.env` lines with `LITERATURE_LAB_OLLAMA_URL=http://127.0.0.1:11434` and restart the app.
+
+### 5.4 Verify
+
+`curl -s http://127.0.0.1:8765/api/status` should show `"provider": "ollama"` and `"generation_ready": true`.
+
+To switch back, set `LITERATURE_LAB_LLM_PROVIDER=openai` and restart.
+
+### 5.5 Notes
+
+- Model selection, token usage and **Web** search in the app are available in `openai` mode only. Change the Ollama model with `LITERATURE_LAB_OLLAMA_MODEL`.
+- Use `LITERATURE_LAB_LLM_PROVIDER=ollama` rather than pointing `OPENAI_BASE_URL` at Ollama's `/v1` endpoint; only the former applies `LITERATURE_LAB_NUM_CTX` and `LITERATURE_LAB_THINK`.
+- Configure either `LITERATURE_LAB_EMBED_MODEL` or `OPENAI_EMBEDDING_*`, not both. After changing `LITERATURE_LAB_EMBED_MODEL`, passage vectors are rebuilt on the next start.

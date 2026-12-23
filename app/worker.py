@@ -104,6 +104,14 @@ def _embed_setup():
     state["embed"] = llm.ensure_embed_model()
     retrieval.reset_embed_check()
     if state["embed"] == "ready":
+        # Vectors from a different model are not comparable (and may differ in size): drop and rebuild them.
+        # An install without a recorded model adopts the current one rather than re-embedding everything.
+        previous = db.get_setting("local_embed_model")
+        if previous and previous != want:
+            print(f"[embed] Local embedding model changed ({previous} -> {want}); rebuilding passage vectors")
+            db.execute("UPDATE chunks SET embedding = NULL WHERE embedding IS NOT NULL")
+        if previous != want:
+            db.set_setting("local_embed_model", want)
         for row in db.query("SELECT DISTINCT paper_id FROM chunks WHERE embedding IS NULL AND paper_id IS NOT NULL"):
             enqueue_index(row["paper_id"])
 

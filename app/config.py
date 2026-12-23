@@ -70,6 +70,16 @@ def _env_first(env_file: dict, *keys: str, default: str = "") -> str:
     return default
 
 
+def _env_value(env_file: dict, key: str) -> str | None:
+    """Process environment first, then the local .env file. None when the key is set in neither.
+    An explicit empty value in the process environment wins, so it can blank out a .env entry."""
+    if key in os.environ:
+        return os.environ[key].strip()
+    if key in env_file:
+        return (env_file[key] or "").strip()
+    return None
+
+
 def load() -> dict:
     cfg = dict(DEFAULTS)
     path = _config_path()
@@ -79,6 +89,9 @@ def load() -> dict:
         except Exception as e:  # noqa: BLE001
             print(f"[config] Could not read {path.name} ({e}); using defaults")
 
+    # Every setting below can come from the environment or the local .env (Docker Compose passes the same names).
+    env_file = dotenv_values(ROOT / ".env", interpolate=False)
+
     for env_key, cfg_key in (
         ("LITERATURE_LAB_DATA_DIR", "data_dir"),
         ("LITERATURE_LAB_HOST", "host"),
@@ -86,32 +99,34 @@ def load() -> dict:
         ("LITERATURE_LAB_OLLAMA_URL", "ollama_url"),
         ("LITERATURE_LAB_OLLAMA_MODEL", "ollama_model"),
     ):
-        val = os.environ.get(env_key, "").strip()
+        val = _env_value(env_file, env_key)
         if val:
             cfg[cfg_key] = val
 
-    if "LITERATURE_LAB_EMBED_MODEL" in os.environ:
-        cfg["embed_model"] = os.environ["LITERATURE_LAB_EMBED_MODEL"].strip()
+    embed = _env_value(env_file, "LITERATURE_LAB_EMBED_MODEL")
+    if embed is not None:  # an explicit empty value disables the local embedding model
+        cfg["embed_model"] = embed
 
-    raw_port = os.environ.get("LITERATURE_LAB_PORT", "").strip()
-    if raw_port:
-        try:
-            cfg["port"] = int(raw_port)
-        except ValueError:
-            print(f"[config] Invalid LITERATURE_LAB_PORT={raw_port!r}; keeping {cfg['port']}")
+    for env_key, cfg_key in (("LITERATURE_LAB_PORT", "port"), ("LITERATURE_LAB_NUM_CTX", "num_ctx")):
+        raw = _env_value(env_file, env_key)
+        if raw:
+            try:
+                cfg[cfg_key] = int(raw)
+            except ValueError:
+                print(f"[config] Invalid {env_key}={raw!r}; keeping {cfg[cfg_key]}")
 
     for env_key, cfg_key in (
         ("LITERATURE_LAB_AUTO_INGEST", "auto_ingest"),
         ("LITERATURE_LAB_CROSSREF_ENABLED", "crossref_enabled"),
         ("LITERATURE_LAB_ALLOW_LLM_METADATA", "allow_llm_metadata_extract"),
         ("LITERATURE_LAB_AUTO_PULL_EMBED_MODEL", "auto_pull_embed_model"),
+        ("LITERATURE_LAB_THINK", "think"),
     ):
-        if env_key in os.environ and os.environ[env_key].strip():
-            cfg[cfg_key] = _parse_bool(os.environ[env_key], bool(cfg[cfg_key]))
+        raw = _env_value(env_file, env_key)
+        if raw:
+            cfg[cfg_key] = _parse_bool(raw, bool(cfg[cfg_key]))
 
-    # Compose supplies the same fields as the local .env. An explicit empty
-    # environment value disables that key even when a developer has a real key.
-    env_file = dotenv_values(ROOT / ".env", interpolate=False)
+    # An explicit empty environment value disables that key even when a developer has a real key in .env.
     cfg["openai_base_url"] = _env_first(
         env_file, "OPENAI_BASE_URL", "GCP_LLM_BRIDGE_BASE_URL", default=str(cfg.get("openai_base_url") or "").strip()
     )

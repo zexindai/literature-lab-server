@@ -176,6 +176,8 @@ def search(
                 f"SELECT c.id, c.embedding FROM chunks c WHERE {where} AND c.embedding IS NOT NULL",
                 args,
             ).fetchall()
+        # Skip vectors of another size (left over from a previous embedding model until they are rebuilt).
+        rows = [r for r in rows if len(r["embedding"]) == qv[0].nbytes]
         if rows:
             m = np.vstack([np.frombuffer(r["embedding"], dtype=np.float32) for r in rows])
             sims = m @ qv[0]

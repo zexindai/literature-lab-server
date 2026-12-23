@@ -99,12 +99,61 @@ sudo nginx -t && sudo systemctl reload nginx
 .venv/bin/python -m scripts.verify_embeddings
 ```
 
-## 5. 可选本地 Ollama 模式
+## 5. 本地 Ollama 模式
 
-如需完全离线并在本地通过 Ollama 运行生成（或向量）模型，可在 `.env` 或环境中设置：
+在 `.env`（或环境变量）中设置后重启。优先级：环境变量 → `.env` → `config.json` → 默认值。
 
-```sh
-LITERATURE_LAB_LLM_PROVIDER=ollama
-LITERATURE_LAB_OLLAMA_URL=http://127.0.0.1:11434
-LITERATURE_LAB_OLLAMA_MODEL=gemma4:26b
-```
+### 5.1 配置项
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `LITERATURE_LAB_LLM_PROVIDER` | `openai` | `openai` 或 `ollama` |
+| `LITERATURE_LAB_OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama 地址；Docker 中用 `http://host.docker.internal:11434` |
+| `LITERATURE_LAB_OLLAMA_MODEL` | `gemma4:26b` | 生成模型（需先 `ollama pull <模型名>`） |
+| `LITERATURE_LAB_NUM_CTX` | `32768` | 每次请求的上下文长度（token） |
+| `LITERATURE_LAB_THINK` | `false` | 推理模型是否开启思考 |
+| `LITERATURE_LAB_EMBED_MODEL` | *（空）* | 本地向量模型，用于语义检索，如 `bge-m3`；留空则只用关键词检索 |
+| `LITERATURE_LAB_AUTO_PULL_EMBED_MODEL` | `false` | 启动时自动拉取向量模型 |
+
+### 5.2 Docker Compose
+
+1. 让宿主机上的 Ollama 接受容器连接：`sudo systemctl edit ollama`，加入下面几行后执行 `sudo systemctl restart ollama`。Ollama 没有认证，请用防火墙把 `11434` 端口限制为仅本机和 Docker 网桥可访问。
+
+   ```ini
+   [Service]
+   Environment="OLLAMA_HOST=0.0.0.0"
+   ```
+
+   如果 Ollama 是同一 Compose 网络中的容器，改用服务名，例如 `http://ollama:11434`。
+
+2. 在 `.env` 中设置：
+
+   ```sh
+   LITERATURE_LAB_LLM_PROVIDER=ollama
+   LITERATURE_LAB_OLLAMA_URL=http://host.docker.internal:11434
+   LITERATURE_LAB_OLLAMA_MODEL=gemma4:26b
+   ```
+
+3. `docker compose up -d`
+
+4. 检查连通性：
+
+   ```sh
+   docker compose exec literature-lab python -c "import urllib.request; print(urllib.request.urlopen('http://host.docker.internal:11434/api/tags', timeout=3).status)"
+   ```
+
+### 5.3 不使用 Docker
+
+在 `.env` 中写入同样的配置，地址改为 `LITERATURE_LAB_OLLAMA_URL=http://127.0.0.1:11434`，然后重启应用。
+
+### 5.4 验证
+
+`curl -s http://127.0.0.1:8765/api/status` 应显示 `"provider": "ollama"` 和 `"generation_ready": true`。
+
+切回时把 `LITERATURE_LAB_LLM_PROVIDER` 改为 `openai` 并重启。
+
+### 5.5 说明
+
+- 应用内的模型选择、token 用量和 **Web** 搜索仅在 `openai` 模式下可用。Ollama 模型通过 `LITERATURE_LAB_OLLAMA_MODEL` 更换。
+- 请使用 `LITERATURE_LAB_LLM_PROVIDER=ollama`，不要把 `OPENAI_BASE_URL` 指向 Ollama 的 `/v1` 接口；只有前者会应用 `LITERATURE_LAB_NUM_CTX` 和 `LITERATURE_LAB_THINK`。
+- `LITERATURE_LAB_EMBED_MODEL` 与 `OPENAI_EMBEDDING_*` 二选一。更换 `LITERATURE_LAB_EMBED_MODEL` 后，下次启动时会重建段落向量。
