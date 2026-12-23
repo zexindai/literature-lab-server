@@ -42,6 +42,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
 
+      - name: Lint (undefined names, syntax errors, unused imports)
+        run: ruff check app scripts tests --select F,E9 --per-file-ignores 'tests/*:F811'
+
       - name: Run offline test suite
         run: python -B -m pytest -v -p no:cacheprovider
 

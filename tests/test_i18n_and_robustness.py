@@ -4,7 +4,7 @@ from urllib.parse import unquote
 
 import pymupdf
 
-from app import db, library, main, metadata, podcast, retrieval, wiki, worker
+from app import db, library, metadata, podcast, retrieval, wiki, worker
 
 
 def _pdf(text="hello") -> bytes:
@@ -136,3 +136,65 @@ def test_reindex_resets_stale_vector_status(env):
                (project["id"], paper_id, 1, 99, "stale passage"))
     retrieval.index_paper(paper_id)
     assert db.get_paper(paper_id)["vector_status"] == "none"
+
+
+# ---------------------------------------------------------------- TTS model integrity
+
+class _FakeStream:
+    def __init__(self, data: bytes):
+        self.data, self.headers = data, {"content-length": str(len(data))}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def raise_for_status(self):
+        pass
+
+    def iter_bytes(self, _n):
+        yield self.data
+
+
+def test_tts_download_rejects_hash_mismatch(tmp_path, monkeypatch):
+    import hashlib
+
+    import pytest
+    monkeypatch.setattr(podcast.httpx, "stream", lambda *a, **k: _FakeStream(b"tampered"))
+    dest = tmp_path / "model.onnx"
+    with pytest.raises(RuntimeError, match="integrity"):
+        podcast._download("https://example.invalid/m", dest, "voice model", lambda s: None, "0" * 64)
+    assert not dest.exists() and not dest.with_suffix(".onnx.part").exists()
+
+    good = hashlib.sha256(b"model").hexdigest()
+    monkeypatch.setattr(podcast.httpx, "stream", lambda *a, **k: _FakeStream(b"model"))
+    podcast._download("https://example.invalid/m", dest, "voice model", lambda s: None, good)
+    assert dest.read_bytes() == b"model"
+
+
+def test_tts_expected_hash_follows_url_override(monkeypatch):
+    assert podcast._expected_sha256("model") == podcast.MODEL_FILES["model"][2]
+    monkeypatch.setitem(podcast.CFG, "tts_model_url", "https://mirror.example/m.onnx")
+    assert podcast._expected_sha256("model") == ""  # pinned hash belongs to the default URL only
+    monkeypatch.setitem(podcast.CFG, "tts_model_sha256", "AB" * 32)
+    assert podcast._expected_sha256("model") == "ab" * 32
+
+
+# ---------------------------------------------------------------- health / metadata
+
+def test_safe_fixes_never_send_paper_content_to_the_model():
+    from app import health
+    assert "retry_paper" not in health.SAFE
+
+
+def test_crossref_doi_is_encoded_as_one_path_segment(monkeypatch):
+    seen = []
+
+    class R:
+        status_code = 404
+
+    monkeypatch.setitem(metadata.CFG, "crossref_enabled", True)
+    monkeypatch.setattr(metadata.httpx, "get", lambda url, **k: seen.append(url) or R())
+    metadata.crossref_by_doi("10.1/../../x?a=1#f")
+    assert seen == ["https://api.crossref.org/works/10.1%2F..%2F..%2Fx%3Fa%3D1%23f"]

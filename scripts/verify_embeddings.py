@@ -1,7 +1,6 @@
 """Opt-in live gateway smoke test. Run from the repository with python -m scripts.verify_embeddings."""
 import os
 import tempfile
-from pathlib import Path
 
 import pymupdf
 from fastapi.testclient import TestClient

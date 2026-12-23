@@ -19,7 +19,8 @@ from . import db, library, llm, wiki
 LOCK = wiki.WRITE_LOCK
 
 # Actions that change little, are easy to undo (page history) and need no judgement: "Fix the safe ones" uses them.
-SAFE = {"relink", "link_mentions", "retry_paper", "refresh_meta"}
+# Never include actions that send paper content to the model (e.g. retry_paper): those stay an explicit click.
+SAFE = {"relink", "link_mentions", "refresh_meta"}
 
 GROUPS = {"links": "Links and pages", "papers": "Papers", "content": "AI review: content",
           "ideas": "AI review: gaps and questions"}
@@ -408,9 +409,9 @@ def apply(project: dict, fid: str, action: str, raw: str = "", page: str = "", t
         worker.enqueue_metadata(d["paper_id"])
         note = "Looking it up again"
     elif action == "note":
-        nid = db.execute("INSERT INTO notes (project_id, title, body, kind, use_as_source, created_at, updated_at) "
-                         "VALUES (?,?,?,?,?,?,?)", (project["id"], f.get("label", "Health check"), f["text"], "note", 0,
-                                                    db.now(), db.now()))
+        db.execute("INSERT INTO notes (project_id, title, body, kind, use_as_source, created_at, updated_at) "
+                   "VALUES (?,?,?,?,?,?,?)", (project["id"], f.get("label", "Health check"), f["text"], "note", 0,
+                                              db.now(), db.now()))
         note = "Saved to your notes on the Writing desk"
     else:
         raise ValueError("Unknown action")

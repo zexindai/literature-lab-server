@@ -3,6 +3,7 @@ import re
 import unicodedata
 from difflib import SequenceMatcher
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 
@@ -71,7 +72,8 @@ def crossref_by_doi(doi: str) -> dict | None:
     if not CFG.get("crossref_enabled", True):
         return None
     try:
-        r = httpx.get(f"{CROSSREF}/{doi}", headers=HEADERS, timeout=15)
+        # DOIs come from PDF text or user input and may contain "?", "#" or "..": encode them as one path segment.
+        r = httpx.get(f"{CROSSREF}/{quote(doi.strip(), safe='')}", headers=HEADERS, timeout=15)
         if r.status_code == 200:
             return parse_crossref(r.json()["message"])
     except Exception as e:  # noqa: BLE001

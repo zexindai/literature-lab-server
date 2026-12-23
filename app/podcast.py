@@ -3,6 +3,7 @@ text-to-speech model (Kokoro, run on the CPU) reads it with one female and one m
 
 Each podcast lives in <project>/podcasts/<id>/ as meta.json, script.json and podcast.mp3 (or .wav).
 """
+import hashlib
 import io
 import json
 import re
@@ -31,11 +32,15 @@ STYLES = {
 }
 ACCENTS = {"american": {"F": "af_heart", "M": "am_michael"},
            "british": {"F": "bf_emma", "M": "bm_george"}}
+# (file name, default URL, SHA-256 of that URL's file). Downloaded model files are loaded into the process, so
+# they are verified: a replaced release asset or a corrupted download is rejected instead of loaded.
 MODEL_FILES = {
     "model": ("kokoro-v1.0.int8.onnx",
-              "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.int8.onnx"),
+              "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.int8.onnx",
+              "6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb"),
     "voices": ("voices-v1.0.bin",
-               "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin"),
+               "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
+               "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"),
 }
 
 _job_lock = threading.Lock()   # one podcast at a time: the model and the CPU are shared
@@ -320,20 +325,44 @@ def _model_dir() -> Path:
     return d
 
 
-def _download(url: str, dest: Path, label: str, on_step):
+def _expected_sha256(key: str) -> str:
+    """Pinned hash for the default URL; with a custom tts_<key>_url only an explicit tts_<key>_sha256 applies."""
+    _, url, digest = MODEL_FILES[key]
+    custom = (CFG.get(f"tts_{key}_sha256") or "").strip().lower()
+    if custom:
+        return custom
+    return digest if (CFG.get(f"tts_{key}_url") or url) == url else ""
+
+
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _download(url: str, dest: Path, label: str, on_step, sha256: str = ""):
     tmp = dest.with_suffix(dest.suffix + ".part")
-    with httpx.stream("GET", url, follow_redirects=True, timeout=120) as r:
-        r.raise_for_status()
-        total = int(r.headers.get("content-length") or 0)
-        done, last = 0, 0.0
-        with tmp.open("wb") as f:
-            for chunk in r.iter_bytes(1 << 20):
-                f.write(chunk)
-                done += len(chunk)
-                if time.time() - last > 1:
-                    last = time.time()
-                    on_step(f"Downloading the {label} (one time): {done >> 20} of {total >> 20 or '?'} MB")
-    tmp.replace(dest)
+    h = hashlib.sha256()
+    try:
+        with httpx.stream("GET", url, follow_redirects=True, timeout=120) as r:
+            r.raise_for_status()
+            total = int(r.headers.get("content-length") or 0)
+            done, last = 0, 0.0
+            with tmp.open("wb") as f:
+                for chunk in r.iter_bytes(1 << 20):
+                    f.write(chunk)
+                    h.update(chunk)
+                    done += len(chunk)
+                    if time.time() - last > 1:
+                        last = time.time()
+                        on_step(f"Downloading the {label} (one time): {done >> 20} of {total >> 20 or '?'} MB")
+        if sha256 and h.hexdigest() != sha256:
+            raise RuntimeError(f"The downloaded {label} failed its integrity check (SHA-256 mismatch); not used.")
+        tmp.replace(dest)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def tts_status() -> dict:
@@ -343,7 +372,7 @@ def tts_status() -> dict:
     except Exception:  # noqa: BLE001
         installed = False
     d = data_dir() / "tts"
-    downloaded = all((d / name).exists() for name, _ in MODEL_FILES.values())
+    downloaded = all((d / name).exists() for name, _, _ in MODEL_FILES.values())
     return {"installed": installed, "downloaded": downloaded}
 
 
@@ -360,10 +389,17 @@ def _get_tts(on_step):
                                "(the default Docker image does not include it).") from e
         d = _model_dir()
         paths = {}
-        for key, (name, url) in MODEL_FILES.items():
+        for key, (name, url, _) in MODEL_FILES.items():
             dest = d / name
+            label = "voice model" if key == "model" else "voices"
+            expected = _expected_sha256(key)
             if not dest.exists():
-                _download(CFG.get(f"tts_{key}_url") or url, dest, "voice model" if key == "model" else "voices", on_step)
+                _download(CFG.get(f"tts_{key}_url") or url, dest, label, on_step, expected)
+            elif expected:
+                on_step(f"Checking the {label}")
+                if _file_sha256(dest) != expected:
+                    raise RuntimeError(f"The {label} file {dest} failed its integrity check (SHA-256 mismatch). "
+                                       "Delete it so the app downloads a fresh copy.")
             paths[key] = dest
         on_step("Loading the voices")
         _tts = Kokoro(str(paths["model"]), str(paths["voices"]))

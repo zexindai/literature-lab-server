@@ -2,12 +2,11 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import threading
-import time
 
 from fastapi.testclient import TestClient
 import pytest
 
-from app import config, db, llm, main, openai_client, retrieval, worker
+from app import config, db, main, openai_client, retrieval, worker
 from test_p0_local import _make_pdf
 
 

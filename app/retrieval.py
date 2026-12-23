@@ -221,17 +221,18 @@ def search(
     if not ranks:
         return []
     ordered = sorted(ranks, key=lambda c: -ranks[c])
+    # One query for all candidates (at most a few hundred) instead of one per candidate.
+    rows_by_id = {r["id"]: r for r in db.query(
+        "SELECT c.id, c.project_id, c.paper_id, c.page, c.idx, c.text, p.title, p.authors, p.year, p.citekey "
+        f"FROM chunks c JOIN papers p ON p.id = c.paper_id WHERE c.id IN ({','.join('?' * len(ordered))}) AND {where}",
+        [*ordered, *args],
+    )}
     out, count = [], {}
     for cid in ordered:
-        row = db.one(
-            "SELECT c.*, p.title, p.authors, p.year, p.citekey FROM chunks c JOIN papers p ON p.id = c.paper_id "
-            f"WHERE c.id = ? AND {where}",
-            [cid, *args],
-        )
+        row = rows_by_id.get(cid)
         if not row or count.get(row["paper_id"], 0) >= per_paper:
             continue
         count[row["paper_id"]] = count.get(row["paper_id"], 0) + 1
-        row.pop("embedding", None)
         out.append(row)
         if len(out) >= k:
             break
