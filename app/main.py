@@ -11,7 +11,7 @@ import time
 import traceback
 from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
@@ -30,6 +30,8 @@ async def lifespan(_app):
     for p in db.query("SELECT * FROM projects"):
         library.init_project_folder(p)
     worker.start()
+    if (n := podcast.recover_interrupted()):
+        print(f"[podcast] marked {n} interrupted podcast job(s) as failed")
     print(f"\n  Literature Lab running at http://{CFG.get('host', '127.0.0.1')}:{CFG['port']}")
     print(
         f"  Data folder: {data_dir()}\n"
@@ -304,6 +306,13 @@ def assisted_search(pid: int, body: AssistedSearchIn):
             "results": hits, **info}
 
 
+def content_disposition(kind: str, filename: str) -> str:
+    """RFC 6266/5987 header value. Headers are latin-1, so a non-ASCII name (e.g. a Chinese PDF title)
+    goes in filename* and an ASCII fallback in filename; a raw non-ASCII name made the response fail."""
+    fallback = re.sub(r'[^A-Za-z0-9._ ()-]+', "_", filename).strip() or "download"
+    return f"{kind}; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
+
+
 def safe_filename(name: str) -> str:
     name = Path(name).name
     stem = re.sub(r"[^\w\-. ]+", "_", Path(name).stem).strip(" .") or "paper"
@@ -311,7 +320,8 @@ def safe_filename(name: str) -> str:
 
 
 @app.post("/api/projects/{pid}/upload")
-async def upload(pid: int, files: list[UploadFile] = File(...), semantic: bool = False):
+def upload(pid: int, files: list[UploadFile] = File(...), semantic: bool = False):
+    # A plain def runs in the thread pool: hashing, file writes and SQLite calls must not block the event loop.
     project = project_or_404(pid)
     if semantic:
         require_bridge()
@@ -319,7 +329,7 @@ async def upload(pid: int, files: list[UploadFile] = File(...), semantic: bool =
     folder.mkdir(parents=True, exist_ok=True)
     added, skipped = [], []
     for f in files:
-        data = await f.read()
+        data = f.file.read()
         if not data.startswith(b"%PDF"):
             skipped.append({"file": f.filename, "reason": "not a PDF"})
             continue
@@ -431,7 +441,7 @@ def pdf(pid: int):
     if not path.exists():
         raise HTTPException(404, "PDF missing")
     return FileResponse(path, media_type="application/pdf",
-                        headers={"Content-Disposition": f'inline; filename="{paper["filename"]}"'})
+                        headers={"Content-Disposition": content_disposition("inline", paper["filename"])})
 
 
 @app.get("/api/projects/{pid}/export")
@@ -441,11 +451,11 @@ def export(pid: int, fmt: str = "bibtex"):
     fname = project["slug"]
     if fmt == "bibtex":
         return Response("\n\n".join(library.bibtex(p) for p in papers), media_type="text/plain",
-                        headers={"Content-Disposition": f'attachment; filename="{fname}.bib"'})
+                        headers={"Content-Disposition": content_disposition("attachment", f"{fname}.bib")})
     if fmt == "apa":
         text = "\n\n".join(sorted(library.apa(p).replace("*", "") for p in papers))
         return Response(text, media_type="text/plain",
-                        headers={"Content-Disposition": f'attachment; filename="{fname}-references.txt"'})
+                        headers={"Content-Disposition": content_disposition("attachment", f"{fname}-references.txt")})
     if fmt == "csv":
         buf = io.StringIO()
         cols = ["citekey", "title", "authors", "year", "journal", "volume", "issue", "pages", "doi", "status",
@@ -455,7 +465,7 @@ def export(pid: int, fmt: str = "bibtex"):
         for p in papers:
             w.writerow(["; ".join(p[c]) if isinstance(p[c], list) else p[c] for c in cols])
         return Response(buf.getvalue().encode("utf-8-sig"), media_type="text/csv",
-                        headers={"Content-Disposition": f'attachment; filename="{fname}.csv"'})
+                        headers={"Content-Disposition": content_disposition("attachment", f"{fname}.csv")})
     raise HTTPException(400, "fmt must be bibtex, apa or csv")
 
 
@@ -712,6 +722,8 @@ def patch_note(nid: int, body: NoteIn):
 
 @app.delete("/api/notes/{nid}")
 def delete_note(nid: int):
+    if not db.one("SELECT id FROM notes WHERE id = ?", (nid,)):
+        raise HTTPException(404, "Not found")
     db.execute("DELETE FROM notes WHERE id = ?", (nid,))
     return {"ok": True}
 
@@ -1113,7 +1125,7 @@ def podcast_audio(pid: int, pod: str, download: bool = False):
 def podcast_transcript(pid: int, pod: str):
     project = project_or_404(pid)
     txt = _pod(lambda: podcast.transcript(project, pod))
-    return PlainTextResponse(txt, headers={"Content-Disposition": f'attachment; filename="transcript-{pod}.txt"'})
+    return PlainTextResponse(txt, headers={"Content-Disposition": content_disposition("attachment", f"transcript-{pod}.txt")})
 
 
 NO_CACHE = {"Cache-Control": "no-cache, must-revalidate"}

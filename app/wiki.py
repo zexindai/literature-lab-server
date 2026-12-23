@@ -341,7 +341,7 @@ def _normalise_types(types: list[dict]) -> list[dict]:
         title = (t.get("title") or "").strip()
         if not title:
             continue
-        key = library.slugify(t.get("key") or title, 40)
+        key = library.slugify(t.get("key") or title, 40, ascii_only=True)  # becomes a schema field name
         if key in RESERVED_FOLDERS:
             key = f"{key}-pages"
         while key in seen:
@@ -391,8 +391,16 @@ def save_settings(project: dict, st: dict):
         clean["page_types"] = _normalise_types(clean["page_types"])
         if not clean["page_types"]:
             raise ValueError("Keep at least one page type (you can switch it off instead).")
+    seen = set()
     for sec in clean.get("source_sections", []):
-        sec["key"] = re.sub(r"[^a-z0-9]+", "_", (sec.get("key") or sec.get("title", "section")).lower()).strip("_")
+        # Keys are schema field names: ASCII, non-empty and unique (several non-Latin titles all reduce to "").
+        key = re.sub(r"[^a-z0-9]+", "_", (sec.get("key") or sec.get("title", "section")).lower()).strip("_")
+        key = key or "section"
+        base, i = key, 2
+        while key in seen or key == "one_line_summary" or key.startswith("pages_"):
+            key, i = f"{base}_{i}", i + 1
+        seen.add(key)
+        sec["key"] = key
     settings_path(project).write_text(json.dumps(clean, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
@@ -565,8 +573,9 @@ def ingest_paper(paper_id: int, progress=lambda s: None):
             name = (c.get("name") or "").strip() if isinstance(c, dict) else str(c).strip()
             if not name:
                 continue
+            n = norm(name)
             match = next((e for e in existing[t["key"]]
-                          if norm(e["title"]) == norm(name) or similar(e["title"], name) >= 0.88), None)
+                          if (n and norm(e["title"]) == n) or similar(e["title"], name) >= 0.88), None)
             slug = match["path"].split("/", 1)[1] if match else library.slugify(name)
             if any(g["slug"] == slug for g in got):
                 continue
@@ -712,8 +721,14 @@ SELECT_SCHEMA = {"type": "object", "properties": {"pages": {"type": "array", "it
                  "required": ["pages"]}
 
 
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]+")
+
+
 def _keyword_hits(project: dict, question: str, k: int = 3) -> list[str]:
-    terms = {t for t in norm(question).split() if len(t) > 3}
+    words = norm(question).split()
+    terms = {t for t in words if len(t) > 3 and not _CJK_RE.search(t)}
+    # CJK text has no spaces: score by character bigrams instead of whole "words".
+    terms |= {run[i:i + 2] for t in words for run in _CJK_RE.findall(t) for i in range(len(run) - 1)}
     if not terms:
         return []
     scored = []

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from . import db
 from .config import data_dir
-from .metadata import norm
+from .metadata import ascii_norm, norm
 
 AGENTS_TEMPLATE = """# Wiki schema for project: {name}
 
@@ -47,8 +47,10 @@ the model reads it before every ingest, question and lint run.
 """
 
 
-def slugify(s: str, maxlen: int = 60) -> str:
-    s = norm(s).replace(" ", "-")
+def slugify(s: str, maxlen: int = 60, *, ascii_only: bool = False) -> str:
+    """File/folder-safe slug. Keeps non-Latin scripts (a Chinese title gets a Chinese slug instead of
+    'untitled'); pass ascii_only for identifiers that must be ASCII."""
+    s = (ascii_norm(s) if ascii_only else norm(s)).replace(" ", "-")
     return (s[:maxlen].strip("-")) or "untitled"
 
 
@@ -112,11 +114,12 @@ STOPWORDS = {"the", "a", "an", "of", "on", "in", "and", "for", "to", "how", "why
 
 def make_citekey(paper: dict) -> str:
     authors = paper.get("authors") or []
-    last = norm(authors[0].split(",")[0]).replace(" ", "") if authors else ""
+    # Citekeys stay ASCII: they are BibTeX keys.
+    last = ascii_norm(authors[0].split(",")[0]).replace(" ", "") if authors else ""
     year = str(paper.get("year") or "")
-    words = [w for w in norm(paper.get("title") or "").split() if w not in STOPWORDS]
+    words = [w for w in ascii_norm(paper.get("title") or "").split() if w not in STOPWORDS]
     word = words[0] if words else ""
-    key = f"{last}{year}{word}" or slugify(Path(paper["filename"]).stem).replace("-", "")
+    key = f"{last}{year}{word}" or slugify(Path(paper["filename"]).stem, ascii_only=True).replace("-", "")
     key = key[:40]
     others = {r["citekey"] for r in db.query(
         "SELECT citekey FROM papers WHERE project_id = ? AND id != ?", (paper["project_id"], paper["id"]))}

@@ -117,7 +117,11 @@ def index_paper(paper_id: int, progress=lambda s: None):
                 for i, (pno, t) in enumerate(chunks)
             ],
         )
-    db.update("papers", paper_id, {"index_status": "done"})
+    fields = {"index_status": "done"}
+    # Replacing chunks cascades to passage_vectors: a previously built semantic index is gone.
+    if (db.get_paper(paper_id) or {}).get("vector_status") in ("done", "failed"):
+        fields.update(vector_status="none", vector_error="")
+    db.update("papers", paper_id, fields)
     return len(chunks)
 
 

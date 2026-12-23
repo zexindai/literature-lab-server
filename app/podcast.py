@@ -126,6 +126,24 @@ def transcript(project: dict, pod_id: str) -> str:
     return "\n".join(out) + "\n"
 
 
+def recover_interrupted() -> int:
+    """Podcast jobs run in daemon threads, so a restart kills them mid-way and their meta.json stays
+    'queued'/'writing'/'recording' forever (which also blocks delete and record). Mark them failed instead."""
+    n = 0
+    for project in db.query("SELECT * FROM projects"):
+        d = _dir(project)
+        if not d.is_dir():
+            continue
+        for p in d.iterdir():
+            meta = _read(p, "meta.json", None) if p.is_dir() else None
+            if isinstance(meta, dict) and meta.get("status") in ("queued", "writing", "recording"):
+                has_script = bool(_read(p, "script.json", {}).get("lines"))
+                _set(p, status="failed", step="", error="Interrupted by an app restart. "
+                     + ("Record it again, or delete it." if has_script else "Delete it and create it again."))
+                n += 1
+    return n
+
+
 # ---------------------------------------------------------------- create
 
 
@@ -140,9 +158,16 @@ def create(project: dict, paper_ids: list[int] | None, minutes: int = 10, focus:
     minutes = int(minutes) if int(minutes or 0) in LENGTHS else 10
     style = style if style in STYLES else "accessible"
     accent = accent if accent in ACCENTS else "american"
-    pod_id = datetime.now().strftime("%Y%m%d-%H%M%S")
-    p = _dir(project) / pod_id
-    p.mkdir(parents=True, exist_ok=True)
+    base = datetime.now().strftime("%Y%m%d-%H%M%S")
+    _dir(project).mkdir(parents=True, exist_ok=True)
+    pod_id, i = base, 2
+    while True:  # two podcasts created in the same second must not share (and overwrite) one folder
+        p = _dir(project) / pod_id
+        try:
+            p.mkdir()
+            break
+        except FileExistsError:
+            pod_id, i = f"{base}-{i}", i + 1
     meta = {"id": pod_id, "title": "New podcast", "status": "queued", "step": "Waiting for another podcast to finish",
             "created_at": db.now(), "minutes": minutes, "focus": focus.strip(), "style": style, "accent": accent,
             "host_f": host_f.strip() or "Sarah", "host_m": host_m.strip() or "Tom", "review_first": bool(review_first),
@@ -330,8 +355,9 @@ def _get_tts(on_step):
         try:
             from kokoro_onnx import Kokoro
         except Exception as e:  # noqa: BLE001
-            raise RuntimeError("The voice engine is not installed yet. Close the app and start it again with "
-                               "start.bat; it installs the voice engine automatically.") from e
+            raise RuntimeError("The voice engine is not installed. Install it with "
+                               "'pip install -r requirements-podcast.txt' and restart the app "
+                               "(the default Docker image does not include it).") from e
         d = _model_dir()
         paths = {}
         for key, (name, url) in MODEL_FILES.items():

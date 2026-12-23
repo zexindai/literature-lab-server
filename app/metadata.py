@@ -14,12 +14,24 @@ HEADERS = {"User-Agent": "LiteratureLab/0.1 (local self-hosted app)"}
 
 
 def norm(s: str) -> str:
+    """Lower-case words separated by single spaces. Accents are folded (é -> e); other scripts (e.g. CJK) are
+    kept. ASCII input gives the same result as the former ASCII-only version, so existing slugs stay stable."""
+    s = "".join(c for c in unicodedata.normalize("NFKD", s or "") if not unicodedata.combining(c))
+    return re.sub(r"[\W_]+", " ", s.lower()).strip()
+
+
+def ascii_norm(s: str) -> str:
+    """norm() restricted to a-z0-9, for identifiers that must stay ASCII (BibTeX citekeys, schema fields)."""
     s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode()
     return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
 
 
 def similar(a: str, b: str) -> float:
-    return SequenceMatcher(None, norm(a), norm(b)).ratio()
+    # Two titles with no comparable characters are not "identical" (SequenceMatcher rates "" vs "" as 1.0).
+    na, nb = norm(a), norm(b)
+    if not na or not nb:
+        return 0.0
+    return SequenceMatcher(None, na, nb).ratio()
 
 
 def strip_tags(s: str) -> str:

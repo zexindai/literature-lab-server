@@ -141,19 +141,25 @@ def now() -> str:
 
 def conn() -> sqlite3.Connection:
     global _conn
-    if _conn is None:
-        _conn = sqlite3.connect(data_dir() / "library.db", check_same_thread=False)
-        _conn.row_factory = sqlite3.Row
-        _conn.execute("PRAGMA foreign_keys = ON")
-        _conn.execute("PRAGMA journal_mode = WAL")
-        _conn.execute("PRAGMA busy_timeout = 5000")
-        _conn.executescript(SCHEMA)
-        for m in MIGRATIONS:
-            try:
-                _conn.execute(m)
-            except sqlite3.OperationalError:
-                pass  # column already exists
-        _conn.commit()
+    if _conn is not None:
+        return _conn
+    with _lock:  # worker threads and requests may race to open the first connection
+        if _conn is None:
+            c = sqlite3.connect(data_dir() / "library.db", check_same_thread=False)
+            c.row_factory = sqlite3.Row
+            c.execute("PRAGMA foreign_keys = ON")
+            c.execute("PRAGMA journal_mode = WAL")
+            c.execute("PRAGMA busy_timeout = 5000")
+            c.executescript(SCHEMA)
+            for m in MIGRATIONS:
+                try:
+                    c.execute(m)
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column name" not in str(exc):  # anything else is a real migration failure
+                        c.close()
+                        raise
+            c.commit()
+            _conn = c
     return _conn
 
 
