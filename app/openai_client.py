@@ -525,7 +525,8 @@ def _normalize_messages(messages: list[dict], *, schema: dict | None, request_id
     if schema is not None:
         system_parts.append(
             "Respond ONLY with a single valid JSON object matching this schema "
-            "(no markdown fences or commentary):\n"
+            "(no markdown fences or commentary). Inside JSON strings, escape every backslash as \\\\ "
+            "(including in LaTeX):\n"
             + json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
         )
 

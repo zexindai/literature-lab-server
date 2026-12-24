@@ -582,7 +582,8 @@ def ingest_paper(paper_id: int, progress=lambda s: None):
 
     progress(f"Analysing paper with {steps.selected_model()}")
     meta = (f"Title: {paper['title']}\nAuthors: {'; '.join(paper['authors'])}\nYear: {paper['year']}\n"
-            f"Journal: {paper['journal']}\nDOI: {paper['doi']}")
+            f"Journal: {paper['journal']}\nDOI: {paper['doi']}\n"
+            f"Source page: [[sources/{key}]] (cite this paper with exactly this link)")
     fields = "\n".join(f"- {sec['key']}: {sec['instruction'] or sec['title']}" + (" (list of points)" if sec.get("list") else "")
                        for sec in sections)
     type_fields = "\n".join(
@@ -612,6 +613,16 @@ def ingest_paper(paper_id: int, progress=lambda s: None):
             got.append({"name": match["title"] if match else name, "slug": slug,
                         "role": c.get("role_in_paper", "") if isinstance(c, dict) else ""})
         items[t["key"]] = got
+
+    # Links the model wrote into the analysis must point to existing or new pages. Without this, an invented
+    # citekey for this paper left every citation on its own source page (and in the index) broken.
+    page_links = ({p["path"] for p in all_pages} | {f"sources/{key}", "index", "overview"}
+                  | {f"{k}/{c['slug']}" for k, v in items.items() for c in v})
+    for field, value in list(a.items()):
+        if isinstance(value, str):
+            a[field] = _clean_links(value, page_links)
+        elif isinstance(value, list):
+            a[field] = [_clean_links(x, page_links) if isinstance(x, str) else x for x in value]
 
     if old_fm.get("locked"):
         progress("Source page is locked; keeping your version")

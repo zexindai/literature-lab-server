@@ -255,9 +255,41 @@ def _invalid_constant(_):
     raise ValueError("Non-finite JSON number")
 
 
+_FENCED = re.compile(r"^\s*```(?:json)?\s*\n(.*)\n\s*```\s*$", re.S)
+# Scanned left to right: a valid JSON escape is kept as a pair; any other backslash (e.g. LaTeX such as \pi
+# written inside a string) is doubled.
+_ESCAPES = re.compile(r'\\(["\\/bfnrt]|u[0-9a-fA-F]{4})|\\')
+
+
+def _escape_stray_backslashes(text: str) -> str:
+    return _ESCAPES.sub(lambda m: m.group(0) if m.group(1) else "\\\\", text)
+
+
+def _loads(text: str):
+    return json.loads(text, object_pairs_hook=_unique_pairs, parse_constant=_invalid_constant)
+
+
+def _restore_latex(value):
+    """Backspace and form feed never occur in Markdown: they are LaTeX commands such as \\beta or \\frac whose
+    backslash the model did not escape, so put the backslash back."""
+    if isinstance(value, str):
+        return value.replace("\b", "\\b").replace("\f", "\\f")
+    if isinstance(value, list):
+        return [_restore_latex(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _restore_latex(v) for k, v in value.items()}
+    return value
+
+
 def parse_json(raw: str):
-    """Never infer missing fields, delimiters, or the end of a truncated answer."""
-    return json.loads(raw, object_pairs_hook=_unique_pairs, parse_constant=_invalid_constant)
+    """Repairs formatting slips only (an outer code fence, unescaped backslashes). Never infers missing fields,
+    delimiters, or the end of a truncated answer."""
+    try:
+        return _restore_latex(_loads(raw))
+    except json.JSONDecodeError:
+        pass
+    m = _FENCED.match(raw)
+    return _restore_latex(_loads(_escape_stray_backslashes(m.group(1) if m else raw)))
 
 
 def validate_result(data, schema: dict):
@@ -305,14 +337,16 @@ def chat_json(messages: list[dict], schema: dict, temperature: float = 0.1, on_p
                     meta[k] = call_meta[k]
         try:
             return validate_result(parse_json(raw), schema)
-        except (ValueError, RecursionError):
-            pass
+        except json.JSONDecodeError as exc:  # record why (message and position only, never the content)
+            reason = f"{exc.msg} at char {exc.pos} of {len(raw)}"
+        except (ValueError, RecursionError) as exc:
+            reason = str(exc)[:80] or type(exc).__name__
         audit_event(
             task_type=task_type or "chat_json",
             status="invalid_json",
             request_id=call_meta.get("request_id"),
             upstream_request_id=call_meta.get("upstream_request_id"),
-            error_code=f"attempt_{attempt + 1}",
+            error_code=f"attempt_{attempt + 1}: {reason}",
         )
     if single_attempt:
         raise LLMError("Invalid or incomplete structured response. Review before retrying.")
