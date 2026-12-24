@@ -317,20 +317,53 @@ $("#passage-search-clear").onclick = () => {
 };
 
 // ---------------------------------------------------------------- upload
+// One request per file: a large batch no longer fails as a whole, and each file shows its own progress.
+let uploadsRunning = 0;
+window.addEventListener("beforeunload", (e) => { if (uploadsRunning) { e.preventDefault(); e.returnValue = ""; } });
+
+function uploadOne(url, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    xhr.onload = () => {
+      let data = null;
+      try { data = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status >= 200 && xhr.status < 300 && data) resolve(data);
+      else reject(new Error((data && data.detail) || (xhr.status === 413 ? "file too large" : `HTTP ${xhr.status}`)));
+    };
+    xhr.onerror = () => reject(new Error("network error"));
+    xhr.onabort = () => reject(new Error("cancelled"));
+    const fd = new FormData(); fd.append("files", file);
+    xhr.send(fd);
+  });
+}
+
 async function uploadFiles(fileList) {
   const files = [...fileList].filter((f) => f.name.toLowerCase().endsWith(".pdf") || f.type === "application/pdf");
   if (!currentProject) return toast("Create a project first");
   if (!files.length) return toast("Only PDF files can be added");
-  const fd = new FormData(); files.forEach((f) => fd.append("files", f));
-  toast(`Uploading ${files.length} PDF(s)…`);
+  const option = bridgeEnabled && $("#embed-uploads").checked ? "?semantic=true" : "";
+  const url = `/api/projects/${currentProject.id}/upload${option}`;
+  const mb = (n) => `${(n / 1048576).toFixed(1)} MB`;
+  const added = [], skipped = [], failed = [];
+  uploadsRunning++;
   try {
-    const option = bridgeEnabled && $("#embed-uploads").checked ? "?semantic=true" : "";
-    const r = await api(`/api/projects/${currentProject.id}/upload${option}`, { method: "POST", body: fd });
-    let msg = `${r.added.length} paper(s) added. Looking up metadata…`;
-    if (r.skipped.length) msg += ` Skipped ${r.skipped.length}: ` + r.skipped.map((s) => `${s.file} (${s.reason})`).join("; ");
-    toast(msg, 6000);
-    showTab("papers"); await loadPapers();
-  } catch (e) { toast("Upload failed: " + e.message); }
+    for (const [i, f] of files.entries()) {
+      const label = `Uploading ${i + 1}/${files.length}: ${f.name} (${mb(f.size)})`;
+      toast(`${label}…`, 600000);
+      try {
+        const r = await uploadOne(url, f, (p) => toast(p < 1 ? `${label} · ${Math.round(p * 100)}%` : `${label} · processing…`, 600000));
+        added.push(...r.added); skipped.push(...r.skipped);
+        if (r.added.length) loadPapers();
+      } catch (e) { failed.push(`${f.name} (${e.message})`); }
+    }
+  } finally { uploadsRunning--; }
+  let msg = `${added.length} of ${files.length} paper(s) added.${added.length ? " Looking up metadata…" : ""}`;
+  if (skipped.length) msg += ` Skipped ${skipped.length}: ` + skipped.map((s) => `${s.file} (${s.reason})`).join("; ") + ".";
+  if (failed.length) msg += ` Failed ${failed.length}: ${failed.join("; ")}.`;
+  toast(msg, skipped.length || failed.length ? 20000 : 6000);
+  showTab("papers"); await loadPapers();
 }
 $("#file-input").onchange = (e) => { uploadFiles(e.target.files); e.target.value = ""; };
 $("#dropzone").onclick = () => $("#file-input").click();

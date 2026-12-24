@@ -12,7 +12,7 @@ services:
     security_opt:
       - no-new-privileges:true
     tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=64m
+      - /tmp:rw,noexec,nosuid,nodev,size=256m
     environment:
       LITERATURE_LAB_DATA_DIR: /var/lib/literature-lab
       LITERATURE_LAB_AUTO_INGEST: ${LITERATURE_LAB_AUTO_INGEST:-false}

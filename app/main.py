@@ -381,7 +381,13 @@ def patch_paper(pid: int, body: PaperPatch):
     if "year" in fields or any(k in fields for k in ("title", "authors", "journal", "doi")):
         fields.setdefault("meta_source", "Edited by you")
     db.update("papers", pid, fields)
-    return db.get_paper(pid)
+    paper = db.get_paper(pid)
+    # The citekey is built from author, year and title. Rebuild it after a correction, but only while no wiki page
+    # uses it yet: after ingest it names the source page and every link to it.
+    if any(k in fields for k in ("title", "authors", "year")) and paper["wiki_status"] in ("none", "failed"):
+        db.update("papers", pid, {"citekey": library.make_citekey(paper)})
+        paper = db.get_paper(pid)
+    return paper
 
 
 @app.delete("/api/papers/{pid}")

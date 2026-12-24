@@ -116,6 +116,24 @@ LLM_META_SCHEMA = {
 }
 
 
+# Embedded PDF properties are often left over from the authoring tool ("Microsoft Word - draft.doc", author
+# "jdoe"). Such values must not become titles, authors or citekeys.
+_JUNK_TITLE = re.compile(
+    r"^(microsoft (word|powerpoint|excel)\b|untitled\b|document\d*$|title$|slide \d)"
+    r"|\.(docx?|rtf|odt|tex|dvi|ps|pdf|indd|pptx?|xlsx?)\s*$", re.I)
+
+
+def usable_title(title: str) -> bool:
+    title = (title or "").strip()
+    return len(title.split()) >= 4 and not _JUNK_TITLE.search(title)
+
+
+def usable_author(name: str) -> bool:
+    """A personal name has at least two parts ('Jane Doe' or 'Doe, Jane'); a lone token is usually a login name."""
+    name = (name or "").strip()
+    return bool(re.search(r"[,\s]", name)) and not re.search(r"[@\\/]", name)
+
+
 def to_family_given(name: str) -> str:
     name = re.sub(r"\s+", " ", name).strip()
     if "," in name or " " not in name:
@@ -193,19 +211,22 @@ def extract(path: Path, doi_override: str = "") -> dict:
     if fallback:
         return {**fallback, "meta_source": "CrossRef (DOI in PDF, please check)"}
 
-    # 3. Embedded PDF title search via CrossRef when CrossRef is enabled and title looks substantive
+    # 3. Title search via CrossRef: the embedded title if usable, else the title read from the first-page layout
     embedded_title = (info.get("title") or "").strip()
-    embedded_authors = [to_family_given(a) for a in re.split(r";| and ", info.get("author", "")) if a.strip()]
-    if CFG.get("crossref_enabled", True) and len(embedded_title.split()) >= 4:
-        first_author = embedded_authors[0].split(",")[0] if embedded_authors else ""
-        cr = crossref_search(embedded_title, first_author)
+    title = embedded_title if usable_title(embedded_title) else pdftools.first_page_title(path)
+    authors = [to_family_given(a) for a in re.split(r";| and ", info.get("author", "")) if usable_author(a)]
+    if CFG.get("crossref_enabled", True) and usable_title(title):
+        first_author = authors[0].split(",")[0] if authors else ""
+        cr = crossref_search(title, first_author)
         if cr:
             return {**cr, "meta_source": "CrossRef (PDF title match, please check)"}
 
-    # 4. Embedded PDF properties as local fallback
+    # 4. Local fallback: usable embedded properties or the first-page layout
     return {
-        "title": embedded_title or path.stem,
-        "authors": embedded_authors,
+        "title": title or path.stem,
+        "authors": authors,
+        "year": pdftools.first_page_year(path),
         "doi": dois[0] if dois else "",
-        "meta_source": "PDF properties (manual check needed)",
+        "meta_source": "PDF properties (manual check needed)" if title == embedded_title and title
+                       else "PDF first page (manual check needed)",
     }
