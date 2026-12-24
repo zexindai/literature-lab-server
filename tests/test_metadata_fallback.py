@@ -48,13 +48,36 @@ def test_extract_ignores_junk_embedded_metadata(tmp_path, monkeypatch):
     assert m["meta_source"] == "PDF first page (manual check needed)"
 
 
-def test_extract_keeps_good_embedded_metadata(tmp_path, monkeypatch):
+def test_extract_keeps_embedded_metadata_confirmed_by_the_text(tmp_path, monkeypatch):
     monkeypatch.setitem(metadata.CFG, "crossref_enabled", False)
-    path = _pdf(tmp_path, meta={"title": "Restructuring and Generator Efficiency in US Power", "author": "Kira M. Fabrizio"})
+    path = _pdf(tmp_path, meta={"title": "Does Competition Reduce Costs? Assessing the Impact",
+                                "author": "Kira M. Fabrizio; Jane Template"})
     m = metadata.extract(path)
-    assert m["title"] == "Restructuring and Generator Efficiency in US Power"
-    assert m["authors"] == ["Fabrizio, Kira M."]
+    assert m["title"] == "Does Competition Reduce Costs? Assessing the Impact"
+    assert m["authors"] == ["Fabrizio, Kira M."]  # "Jane Template" is not printed in the paper
     assert m["meta_source"] == "PDF properties (manual check needed)"
+
+
+def test_plausible_but_wrong_embedded_title_is_not_trusted(tmp_path, monkeypatch):
+    monkeypatch.setitem(metadata.CFG, "crossref_enabled", False)
+    path = _pdf(tmp_path, meta={"title": "Restructuring and Generator Efficiency in US Power (draft v2)"})
+    m = metadata.extract(path)
+    assert m["title"].startswith("Does Competition Reduce Costs?")
+    assert m["meta_source"] == "PDF first page (manual check needed)"
+
+
+def test_crossref_match_for_a_different_paper_is_rejected(tmp_path, monkeypatch):
+    monkeypatch.setitem(metadata.CFG, "crossref_enabled", True)
+    other = {"title": "Does Competition Reduce Prices? Evidence from Airlines", "authors": ["Doe, Jane"], "year": 2010}
+    monkeypatch.setattr(metadata, "crossref_search", lambda title, author="": other)
+    m = metadata.extract(_pdf(tmp_path))
+    assert m["title"].startswith("Does Competition Reduce Costs?") and m["authors"] == []
+
+    same = {"title": "Does Competition Reduce Costs? Assessing the Impact of Regulatory Restructuring",
+            "authors": ["Fabrizio, Kira M."], "year": 2007}
+    monkeypatch.setattr(metadata, "crossref_search", lambda title, author="": same)
+    m = metadata.extract(_pdf(tmp_path))
+    assert m["year"] == 2007 and m["meta_source"].startswith("CrossRef")
 
 
 def test_editing_metadata_rebuilds_citekey_only_before_ingest(env, tmp_path):

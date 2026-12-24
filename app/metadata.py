@@ -98,6 +98,11 @@ def crossref_search(title: str, first_author: str = "") -> dict | None:
     return None
 
 
+def author_in_text(author: str, text: str) -> bool:
+    family = norm(author.split(",")[0])
+    return bool(family) and f" {family} " in f" {norm(text)} "
+
+
 def title_in_text(title: str, text: str) -> bool:
     words = norm(title).split()[:6]
     return bool(words) and " ".join(words) in norm(text)
@@ -211,14 +216,18 @@ def extract(path: Path, doi_override: str = "") -> dict:
     if fallback:
         return {**fallback, "meta_source": "CrossRef (DOI in PDF, please check)"}
 
-    # 3. Title search via CrossRef: the embedded title if usable, else the title read from the first-page layout
+    # 3. Title search via CrossRef. Embedded properties are trusted only when the printed text confirms them:
+    # a plausible but wrong embedded title (old draft, template, journal name) falls back to the first-page layout.
     embedded_title = (info.get("title") or "").strip()
-    title = embedded_title if usable_title(embedded_title) else pdftools.first_page_title(path)
+    embedded_ok = usable_title(embedded_title) and title_in_text(embedded_title, first)
+    title = embedded_title if embedded_ok else pdftools.first_page_title(path)
     authors = [to_family_given(a) for a in re.split(r";| and ", info.get("author", "")) if usable_author(a)]
+    authors = [a for a in authors if author_in_text(a, first)]
     if CFG.get("crossref_enabled", True) and usable_title(title):
         first_author = authors[0].split(",")[0] if authors else ""
         cr = crossref_search(title, first_author)
-        if cr:
+        # A similar title on CrossRef can belong to a different paper: accept it only if this PDF prints it.
+        if cr and title_in_text(cr["title"], first):
             return {**cr, "meta_source": "CrossRef (PDF title match, please check)"}
 
     # 4. Local fallback: usable embedded properties or the first-page layout
@@ -227,6 +236,6 @@ def extract(path: Path, doi_override: str = "") -> dict:
         "authors": authors,
         "year": pdftools.first_page_year(path),
         "doi": dois[0] if dois else "",
-        "meta_source": "PDF properties (manual check needed)" if title == embedded_title and title
+        "meta_source": "PDF properties (manual check needed)" if embedded_ok
                        else "PDF first page (manual check needed)",
     }
