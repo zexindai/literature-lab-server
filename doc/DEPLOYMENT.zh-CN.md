@@ -81,7 +81,7 @@ sudo nginx -t && sudo systemctl reload nginx
 | `LITERATURE_LAB_LLM_PROVIDER` | 默认 `openai` |
 | `OPENAI_BASE_URL` | 必填：显式指定标准 OpenAI API 基础地址（无默认值；例如 `http://<llm-bridge-host>:4000/v1`） |
 | `OPENAI_API_KEY` | 客户端 Bearer 密钥（仅保存在私有 `.env`，勿写入镜像或版本库） |
-| `OPENAI_MODEL` | 默认模型 ID（可选；也可以在界面 **OpenAI model & status…** 中选择并持久化） |
+| `OPENAI_MODEL` | 默认模型 ID（可选；也可以在界面 **Model & status…** 中选择并持久化） |
 | `OPENAI_EMBEDDING_BASE_URL` | 可选：向量接口专用基础地址（省略时回退复用 `OPENAI_BASE_URL`） |
 | `OPENAI_EMBEDDING_API_KEY` | 可选：向量接口专用密钥（省略时回退复用 `OPENAI_API_KEY`） |
 | `OPENAI_EMBEDDING_MODEL` | 可选：支持 `google/gemini-embedding-2`、`google/gemini-embedding-001`、`text-embedding-3-small`、`text-embedding-3-large` 等 |

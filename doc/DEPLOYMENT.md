@@ -81,7 +81,7 @@ Configure `OPENAI_BASE_URL` to any Standard OpenAI API endpoint—or point it at
 | `LITERATURE_LAB_LLM_PROVIDER` | Defaults to `openai` |
 | `OPENAI_BASE_URL` | Required explicit Standard OpenAI API base URL (no default; e.g. `http://<llm-bridge-host>:4000/v1`) |
 | `OPENAI_API_KEY` | Bearer key stored solely in private `.env` (never committed or baked into images) |
-| `OPENAI_MODEL` | Optional default model ID (can also be picked or entered in **OpenAI model & status…**) |
+| `OPENAI_MODEL` | Optional default model ID (can also be picked or entered in **Model & status…**) |
 | `OPENAI_EMBEDDING_BASE_URL` | Optional dedicated base URL for embeddings (defaults to `OPENAI_BASE_URL` if unset) |
 | `OPENAI_EMBEDDING_API_KEY` | Optional dedicated bearer key for embeddings (defaults to `OPENAI_API_KEY` if unset) |
 | `OPENAI_EMBEDDING_MODEL` | Optional model such as `google/gemini-embedding-2`, `google/gemini-embedding-001`, `text-embedding-3-small`, or `text-embedding-3-large` |
