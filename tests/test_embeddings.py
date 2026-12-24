@@ -125,3 +125,46 @@ def test_reject_invalid_vectors(monkeypatch, data):
     monkeypatch.setitem(config.CFG, "bridge_embedding_dimensions", "3")
     with pytest.raises(ValueError):
         embeddings._parse({"model": "google/gemini-embedding-2", "data": data}, max(1, len(data)))
+
+
+def test_any_embedding_model_works_with_explicit_dimensions(monkeypatch):
+    for name, value in dict(bridge_base_url="http://local.invalid/v1", bridge_api_key="",
+                            bridge_embedding_model="nomic-embed-text", bridge_embedding_dimensions="").items():
+        monkeypatch.setitem(config.CFG, name, value)
+    assert not embeddings.enabled()  # unknown model without its size: off, not guessed
+
+    monkeypatch.setitem(config.CFG, "bridge_embedding_dimensions", "3")
+    assert embeddings.enabled()
+    seen = {}
+
+    class Resp:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"data": [{"index": 0, "embedding": [3, 0, 4]}]}  # no "model" field
+
+    def post(url, *, headers, json, **_opts):
+        seen.update(headers=headers, body=json)
+        return Resp()
+
+    monkeypatch.setattr(embeddings.httpx, "post", post)
+    vec = embeddings.embed(["x"])[0]
+    assert seen["headers"] == {}  # no key, no Authorization header
+    assert "dimensions" not in seen["body"]  # not sent to servers that may reject it
+    assert vec.tolist() == pytest.approx([0.6, 0.0, 0.8])
+
+
+def test_known_model_size_limits_still_apply(monkeypatch):
+    monkeypatch.setitem(config.CFG, "bridge_embedding_model", "text-embedding-3-small")
+    monkeypatch.setitem(config.CFG, "bridge_embedding_dimensions", "")
+    assert embeddings.dimensions() == 1536
+    monkeypatch.setitem(config.CFG, "bridge_embedding_dimensions", "4096")
+    assert embeddings.dimensions() == 0
+
+
+def test_substituted_model_is_rejected(monkeypatch):
+    monkeypatch.setitem(config.CFG, "bridge_embedding_model", "model-a")
+    monkeypatch.setitem(config.CFG, "bridge_embedding_dimensions", "2")
+    with pytest.raises(ValueError):
+        embeddings._parse({"model": "model-b", "data": [{"index": 0, "embedding": [1, 0]}]}, 1)

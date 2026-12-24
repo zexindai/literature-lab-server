@@ -74,7 +74,7 @@ sudo nginx -t && sudo systemctl reload nginx
 
 ## 4. 接入标准 OpenAI API / `llm-bridge` 网关
 
-将 `OPENAI_BASE_URL` 配置为任意标准 OpenAI API 端点即可；接入 OpenAI/ChatGPT 订阅（以及可选 Gemini 向量）时，指向独立部署的 **`llm-bridge`** 网关：
+将 `OPENAI_BASE_URL` 设为任意 OpenAI 兼容接口（如通过 `llm-bridge` 接入 ChatGPT 订阅）。语义检索可使用任意 OpenAI 兼容的向量接口。
 
 | 环境变量 | 说明 |
 |---|---|
@@ -82,10 +82,10 @@ sudo nginx -t && sudo systemctl reload nginx
 | `OPENAI_BASE_URL` | 必填：显式指定标准 OpenAI API 基础地址（无默认值；例如 `http://<llm-bridge-host>:4000/v1`） |
 | `OPENAI_API_KEY` | 客户端 Bearer 密钥（仅保存在私有 `.env`，勿写入镜像或版本库） |
 | `OPENAI_MODEL` | 默认模型 ID（可选；也可以在界面 **Model & status…** 中选择并持久化） |
-| `OPENAI_EMBEDDING_BASE_URL` | 可选：向量接口专用基础地址（省略时回退复用 `OPENAI_BASE_URL`） |
-| `OPENAI_EMBEDDING_API_KEY` | 可选：向量接口专用密钥（省略时回退复用 `OPENAI_API_KEY`） |
-| `OPENAI_EMBEDDING_MODEL` | 可选：支持 `google/gemini-embedding-2`、`google/gemini-embedding-001`、`text-embedding-3-small`、`text-embedding-3-large` 等 |
-| `OPENAI_EMBEDDING_DIMENSIONS` | 可选：嵌入维度（如 `google/gemini-embedding-2` 默认 `3072`，可设 `1536`） |
+| `OPENAI_EMBEDDING_BASE_URL` | 向量接口地址（默认沿用 `OPENAI_BASE_URL`） |
+| `OPENAI_EMBEDDING_API_KEY` | 向量接口密钥（默认沿用 `OPENAI_API_KEY`；接口不需要时留空） |
+| `OPENAI_EMBEDDING_MODEL` | 向量模型名称；留空则不启用语义检索 |
+| `OPENAI_EMBEDDING_DIMENSIONS` | 模型的输出维度。`text-embedding-3-*` 和 Google Gemini/Vertex 向量模型可不填，也可设更小的值 |
 
 > 启用远程 `/v1/embeddings` 时，请保持 Ollama 专用变量 `LITERATURE_LAB_EMBED_MODEL` 为空。若使用明文 HTTP 网关地址，仅限可信局域网或本机回环。
 

@@ -74,7 +74,7 @@ All uploaded PDFs, the SQLite database (`library.db`), and generated Markdown Wi
 
 ## 4. Standard OpenAI API / `llm-bridge` Setup
 
-Configure `OPENAI_BASE_URL` to any Standard OpenAI API endpoint—or point it at a self-hosted **`llm-bridge`** gateway to connect an OpenAI/ChatGPT subscription (and optional Gemini embeddings):
+Set `OPENAI_BASE_URL` to any OpenAI-compatible API endpoint (e.g. `llm-bridge` for a ChatGPT subscription). Semantic search can use any OpenAI-compatible embedding endpoint.
 
 | Environment Variable | Description |
 |---|---|
@@ -82,10 +82,10 @@ Configure `OPENAI_BASE_URL` to any Standard OpenAI API endpoint—or point it at
 | `OPENAI_BASE_URL` | Required explicit Standard OpenAI API base URL (no default; e.g. `http://<llm-bridge-host>:4000/v1`) |
 | `OPENAI_API_KEY` | Bearer key stored solely in private `.env` (never committed or baked into images) |
 | `OPENAI_MODEL` | Optional default model ID (can also be picked or entered in **Model & status…**) |
-| `OPENAI_EMBEDDING_BASE_URL` | Optional dedicated base URL for embeddings (defaults to `OPENAI_BASE_URL` if unset) |
-| `OPENAI_EMBEDDING_API_KEY` | Optional dedicated bearer key for embeddings (defaults to `OPENAI_API_KEY` if unset) |
-| `OPENAI_EMBEDDING_MODEL` | Optional model such as `google/gemini-embedding-2`, `google/gemini-embedding-001`, `text-embedding-3-small`, or `text-embedding-3-large` |
-| `OPENAI_EMBEDDING_DIMENSIONS` | Optional vector dimensions (e.g. `3072` or `1536` for `google/gemini-embedding-2`) |
+| `OPENAI_EMBEDDING_BASE_URL` | Embedding endpoint (defaults to `OPENAI_BASE_URL`) |
+| `OPENAI_EMBEDDING_API_KEY` | Embedding key (defaults to `OPENAI_API_KEY`; leave empty if the endpoint needs none) |
+| `OPENAI_EMBEDDING_MODEL` | Embedding model name; empty = semantic search off |
+| `OPENAI_EMBEDDING_DIMENSIONS` | The model's output size. Optional for `text-embedding-3-*` and Google Gemini/Vertex embedding models, where a smaller size may be set |
 
 > Keep the local Ollama embedding variable `LITERATURE_LAB_EMBED_MODEL` (§5) empty when using `/v1/embeddings`. If using plaintext HTTP for a gateway URL, restrict it to loopback or a trusted private LAN.
 

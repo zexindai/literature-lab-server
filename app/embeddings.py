@@ -19,17 +19,28 @@ class BridgeError(Exception):
     """Only raise fixed, public messages. Never include request headers or provider response text."""
 
 
+MAX_DIMENSIONS = 16384
+
+
+def _known_size() -> int:
+    """Native size for models known to accept a `dimensions` request parameter; 0 for any other model."""
+    return _MODELS.get(CFG["bridge_embedding_model"], 0)
+
+
 def dimensions():
-    default = _MODELS.get(CFG["bridge_embedding_model"], 0)
+    """Known models: requested size (default: native, may be reduced). Any other model: the configured size,
+    which must match its output; without it the semantic index stays off."""
+    known = _known_size()
     try:
-        n = int(CFG["bridge_embedding_dimensions"] or default)
+        n = int(CFG["bridge_embedding_dimensions"] or known)
     except ValueError:
         return 0
-    return n if 0 < n <= default else 0
+    return n if 0 < n <= (known or MAX_DIMENSIONS) else 0
 
 
 def enabled():
-    return bool(CFG["bridge_base_url"] and CFG["bridge_api_key"] and dimensions())
+    # The API key is optional (local embedding servers often need none).
+    return bool(CFG["bridge_base_url"] and CFG["bridge_embedding_model"] and dimensions())
 
 
 def profile():
@@ -48,7 +59,9 @@ def status():
 
 def _parse(payload, size):
     rows = payload["data"]
-    if payload.get("model") != CFG["bridge_embedding_model"] or not isinstance(rows, list) or len(rows) != size:
+    # A different model name means a substituted model (incomparable vectors); some servers omit the field.
+    if payload.get("model", CFG["bridge_embedding_model"]) != CFG["bridge_embedding_model"] \
+            or not isinstance(rows, list) or len(rows) != size:
         raise ValueError
     vectors = [None] * size
     for row in rows:
@@ -68,12 +81,14 @@ def _parse(payload, size):
 def embed(texts):
     if not enabled():
         raise BridgeError("Check the embedding gateway configuration.")
-    body = {"input": texts, "model": CFG["bridge_embedding_model"],
-            "dimensions": dimensions(), "encoding_format": "float"}
+    body = {"input": texts, "model": CFG["bridge_embedding_model"], "encoding_format": "float"}
+    if _known_size():  # other servers often reject the parameter; their output size is validated instead
+        body["dimensions"] = dimensions()
+    headers = {"Authorization": "Bearer " + CFG["bridge_api_key"]} if CFG["bridge_api_key"] else {}
     error = "Invalid embedding response. Check the model and dimensions."
     try:
         response = httpx.post(CFG["bridge_base_url"].rstrip("/") + "/embeddings",
-                              headers={"Authorization": "Bearer " + CFG["bridge_api_key"]},
+                              headers=headers,
                               json=body, timeout=httpx.Timeout(60, connect=5), trust_env=False,
                               follow_redirects=False)
         if response.status_code == 200:
