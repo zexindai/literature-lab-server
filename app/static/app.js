@@ -1513,7 +1513,7 @@ async function poll() {
     const parts = [];
     if (s.metadata_queue) parts.push(`${s.metadata_queue} awaiting metadata`);
     if (s.wiki_current) parts.push(`Wiki: ${s.wiki_current.step || "working"} (“${s.wiki_current.title.slice(0, 40)}”)`);
-    if (s.wiki_paused) parts.push(`${s.wiki_paused} paused · check model & status`);
+    if (s.wiki_paused) parts.push(`${s.wiki_paused} paused · ${s.auto_resume_minutes ? `auto-resumes ${s.auto_resume_minutes} min after the limit` : "check model & status"}`);
     if (s.wiki_queue > 1) parts.push(`${s.wiki_queue - 1} more queued`);
     if (s.index_queue) parts.push(`Search index: ${s.index_step || "working"}${s.index_queue > 1 ? ` (+${s.index_queue - 1})` : ""}`);
     if (s.vector_queue) parts.push(s.vector_step || "Building semantic index…");
@@ -1589,6 +1589,8 @@ function renderSubscriptionDialog(s) {
   $("#sub-resume-btn").hidden = !(s.wiki_paused || (s.provider === "openai" && oa.usage_paused));
   $("#sub-resume-btn").textContent = s.wiki_paused
     ? `Resume ${s.wiki_paused} paused job(s) across all projects` : "Resume after checking usage";
+  $("#sub-resume-btn").title = s.wiki_paused && s.auto_resume_minutes
+    ? `Jobs paused by a usage or rate limit resume automatically ${s.auto_resume_minutes} min after the pause.` : "";
 
   const warn = $("#sub-model-warn");
   if (s.provider === "openai" && oa.configured && !oa.selected_model) {

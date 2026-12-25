@@ -3,8 +3,9 @@ import queue
 import threading
 import time
 import traceback
+from datetime import datetime, timedelta
 
-from . import db, embeddings, library, llm, metadata, retrieval, wiki
+from . import db, embeddings, library, llm, metadata, openai_client, retrieval, wiki
 from .config import CFG
 
 meta_q: "queue.Queue[tuple[int, str]]" = queue.Queue()
@@ -148,6 +149,52 @@ def resume_paused():
             db.update("papers", row["id"], {"wiki_status": "queued", "wiki_error": "", "wiki_pause": ""})
             wiki_q.put(row["id"])
         return len(rows)
+
+
+# Pauses that clear by themselves (a usage window or a rate limit). Others (sign-in, model choice, connection)
+# need the user and are never resumed automatically.
+AUTO_RESUMABLE = {"manage_usage", "retry_later"}
+MIN_AUTO_RESUME_MINUTES = 5
+
+
+def auto_resume_minutes() -> int:
+    try:
+        n = int(CFG.get("auto_resume_minutes") or 0)
+    except (TypeError, ValueError):
+        return 0
+    return max(n, MIN_AUTO_RESUME_MINUTES) if n > 0 else 0
+
+
+def auto_resume_tick(now: datetime | None = None) -> int:
+    """Resume limit-paused wiki jobs once the configured time has passed since the last pause.
+
+    While the limit still applies, the first request is rejected before any generation (no quota used) and the
+    queue pauses again, so retrying on a timer is cheap. Returns the number of papers put back in the queue."""
+    minutes = auto_resume_minutes()
+    if not minutes:
+        return 0
+    rows = db.query("SELECT wiki_pause, updated_at FROM papers WHERE wiki_status='paused'")
+    if not rows or any(r["wiki_pause"] not in AUTO_RESUMABLE for r in rows):
+        return 0
+    last = max(datetime.fromisoformat(r["updated_at"]) for r in rows if r["updated_at"])
+    if (now or datetime.now()) - last < timedelta(minutes=minutes):
+        return 0
+    if CFG.get("llm_provider", "openai") == "openai":
+        openai_client.resume_usage()
+    if not llm.status().get("generation_ready"):
+        return 0
+    n = resume_paused()
+    print(f"[wiki] auto-resumed {n} paper(s) paused by a usage or rate limit ({minutes} min after the last pause)")
+    return n
+
+
+def _auto_resume_loop():
+    while True:
+        time.sleep(60)
+        try:
+            auto_resume_tick()
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
 
 
 def _pause_queue(pid, reason, message):
@@ -324,6 +371,7 @@ def start():
         threading.Thread(target=_index_loop, daemon=True, name="index").start()
         threading.Thread(target=_vector_loop, daemon=True, name="vectors").start()
         threading.Thread(target=_embed_setup, daemon=True, name="embed-setup").start()
+        threading.Thread(target=_auto_resume_loop, daemon=True, name="auto-resume").start()
 
 
 def snapshot() -> dict:
@@ -336,6 +384,7 @@ def snapshot() -> dict:
         "index_step": state["index_step"],
         "embed_model": state["embed"],
         "vector_queue": vector_q.unfinished_tasks,
+        "auto_resume_minutes": auto_resume_minutes(),
         "vector_step": state["vector_step"],
         "wiki_current": (
             {

@@ -26,6 +26,8 @@ DEFAULTS = {
     # Optional local embedding model; empty disables embedding probes and uses local keyword search only
     "embed_model": "",
     "auto_pull_embed_model": False,
+    # Minutes after which wiki jobs paused by a usage or rate limit are resumed automatically; 0 = resume manually
+    "auto_resume_minutes": 0,
     # Context window for optional local Ollama mode
     "num_ctx": 32768,
     "think": False,
@@ -107,7 +109,8 @@ def load() -> dict:
     if embed is not None:  # an explicit empty value disables the local embedding model
         cfg["embed_model"] = embed
 
-    for env_key, cfg_key in (("LITERATURE_LAB_PORT", "port"), ("LITERATURE_LAB_NUM_CTX", "num_ctx")):
+    for env_key, cfg_key in (("LITERATURE_LAB_PORT", "port"), ("LITERATURE_LAB_NUM_CTX", "num_ctx"),
+                             ("LITERATURE_LAB_AUTO_RESUME_MINUTES", "auto_resume_minutes")):
         raw = _env_value(env_file, env_key)
         if raw:
             try:
