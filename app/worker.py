@@ -1,4 +1,5 @@
 """Background queues: local metadata & page indexing plus explicit-start wiki ingest."""
+import json
 import queue
 import threading
 import time
@@ -174,18 +175,28 @@ def auto_resume_tick(now: datetime | None = None) -> int:
     minutes = auto_resume_minutes()
     if not minutes:
         return 0
+    now = now or datetime.now()
+    due = timedelta(minutes=minutes)
     rows = db.query("SELECT wiki_pause, updated_at FROM papers WHERE wiki_status='paused'")
-    if not rows or any(r["wiki_pause"] not in AUTO_RESUMABLE for r in rows):
-        return 0
-    last = max(datetime.fromisoformat(r["updated_at"]) for r in rows if r["updated_at"])
-    if (now or datetime.now()) - last < timedelta(minutes=minutes):
+    papers_due = bool(rows) and all(r["wiki_pause"] in AUTO_RESUMABLE for r in rows) and (
+        now - max(datetime.fromisoformat(r["updated_at"]) for r in rows if r["updated_at"]) >= due)
+    backfills_due = []
+    for r in db.query("SELECT key, value FROM app_settings WHERE key LIKE ?", (BACKFILL_PAUSE_KEY + "%",)):
+        info = json.loads(r["value"] or "{}")
+        if info.get("action") in AUTO_RESUMABLE and now - datetime.fromisoformat(info["at"]) >= due:
+            backfills_due.append(int(r["key"][len(BACKFILL_PAUSE_KEY):]))
+    if not papers_due and not backfills_due:
         return 0
     if CFG.get("llm_provider", "openai") == "openai":
         openai_client.resume_usage()
     if not llm.status().get("generation_ready"):
         return 0
-    n = resume_paused()
-    print(f"[wiki] auto-resumed {n} paper(s) paused by a usage or rate limit ({minutes} min after the last pause)")
+    n = resume_paused() if papers_due else 0
+    for project_id in backfills_due:
+        db.delete_setting(BACKFILL_PAUSE_KEY + str(project_id))
+        if db.get_project(project_id) and enqueue_backfill(project_id):
+            n += 1
+    print(f"[wiki] auto-resumed {n} job(s) paused by a usage or rate limit ({minutes} min after the pause)")
     return n
 
 
@@ -300,11 +311,17 @@ def _run_wiki(pid):
 # Backfill jobs (link earlier papers to newer pages) share the wiki queue, so they never run alongside an ingest
 # that writes the same pages. Job state is kept in memory: a restart simply forgets a finished report.
 BACKFILL: dict[int, dict] = {}
+# A backfill paused by a usage or rate limit is also recorded in app_settings, so auto-resume survives a restart.
+BACKFILL_PAUSE_KEY = "backfill_paused:"
 
 
 def backfill_status(project_id: int) -> dict:
     job = BACKFILL.get(project_id)
-    return dict(job) if job else {"stage": "none"}
+    out = dict(job) if job else {"stage": "none"}
+    if out["stage"] == "none" and db.get_setting(BACKFILL_PAUSE_KEY + str(project_id)):
+        out = {"stage": "paused", "error": "Paused by a usage or rate limit before the last restart."}
+    out["auto_resume_minutes"] = auto_resume_minutes()
+    return out
 
 
 def enqueue_backfill(project_id: int) -> bool:
@@ -326,16 +343,24 @@ def _run_backfill(project_id: int):
         return
     job["stage"] = "running"
     state["backfill"] = project_id
+    key = BACKFILL_PAUSE_KEY + str(project_id)
     try:
         job["report"] = wiki.backfill_links(project, lambda s: job.__setitem__("step", s))
         job["stage"] = "done"
+        db.delete_setting(key)
     except llm.SubscriptionError as exc:
         job.update(stage="paused", error=str(exc))
+        if exc.action in AUTO_RESUMABLE:
+            db.set_setting(key, json.dumps({"at": db.now(), "action": exc.action}))
+        else:
+            db.delete_setting(key)
     except llm.LLMError as exc:
         job.update(stage="failed", error=str(exc))
+        db.delete_setting(key)
     except Exception:  # noqa: BLE001
         traceback.print_exc()
         job.update(stage="failed", error="Linking failed. Check the server log.")
+        db.delete_setting(key)
     finally:
         job.update(step="", finished_at=time.time())
         state["backfill"] = None

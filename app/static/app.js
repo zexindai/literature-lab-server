@@ -1299,7 +1299,10 @@ function renderBackfill(j) {
     el.innerHTML = `<p>Checked ${r.checked || 0} paper(s): added ${linked.length} link(s)${extra ? `; ${esc(extra)}` : ""}.</p>${rows ? `<ul>${rows}</ul>` : ""}`;
     bindWikilinks(el);
   } else if (j.stage === "paused" || j.stage === "failed") {
-    el.innerHTML = `<p class="error">${j.stage === "paused" ? "Paused" : "Stopped"}: ${esc(j.error || "")} Run it again to continue; finished steps are reused.</p>`;
+    const next = j.stage === "paused" && j.auto_resume_minutes
+      ? `It continues automatically ${j.auto_resume_minutes} min after the limit; finished steps are reused.`
+      : "Run it again to continue; finished steps are reused.";
+    el.innerHTML = `<p class="error">${j.stage === "paused" ? "Paused" : "Stopped"}: ${esc(j.error || "")} ${next}</p>`;
   }
 }
 async function refreshBackfill() {

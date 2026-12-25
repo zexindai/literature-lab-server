@@ -64,3 +64,45 @@ def test_minimum_interval_and_env_setting(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ROOT", tmp_path)
     monkeypatch.delenv("LITERATURE_LAB_AUTO_RESUME_MINUTES", raising=False)
     assert config.load()["auto_resume_minutes"] == 45
+
+
+# ---------------------------------------------------------------- backfill jobs
+
+def _limited(action):
+    from app.errors import make_subscription_error
+    def run(project, progress):
+        exc = make_subscription_error("subscription_sharing_usage_limit_exceeded")
+        exc.action = action
+        raise exc
+    return run
+
+
+def test_backfill_pause_is_persisted_and_auto_resumed(env, monkeypatch):
+    _, project = env
+    pid = project["id"]
+    monkeypatch.setattr(worker.wiki, "backfill_links", _limited("manage_usage"))
+    worker.BACKFILL[pid] = {"stage": "queued", "step": "", "report": None, "error": ""}
+    worker._run_backfill(pid)
+    assert db.get_setting(worker.BACKFILL_PAUSE_KEY + str(pid))
+
+    worker.BACKFILL.clear()  # as after a restart
+    assert worker.backfill_status(pid)["stage"] == "paused"
+
+    calls, queued = [], []
+    _ready(monkeypatch, calls)
+    monkeypatch.setattr(worker, "enqueue_backfill", lambda p: queued.append(p) or True)
+    monkeypatch.setitem(config.CFG, "auto_resume_minutes", 30)
+    assert worker.auto_resume_tick() == 0 and queued == []  # not yet due
+    assert worker.auto_resume_tick(now=datetime.now() + timedelta(minutes=31)) == 1
+    assert queued == [pid] and calls == ["usage"]  # no paper was paused, so resume_paused is not called
+    assert not db.get_setting(worker.BACKFILL_PAUSE_KEY + str(pid))
+
+
+def test_backfill_pause_that_needs_the_user_is_not_persisted(env, monkeypatch):
+    _, project = env
+    pid = project["id"]
+    monkeypatch.setattr(worker.wiki, "backfill_links", _limited("authorize"))
+    worker.BACKFILL[pid] = {"stage": "queued", "step": "", "report": None, "error": ""}
+    worker._run_backfill(pid)
+    assert worker.backfill_status(pid)["stage"] == "paused"
+    assert not db.get_setting(worker.BACKFILL_PAUSE_KEY + str(pid))
