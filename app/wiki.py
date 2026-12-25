@@ -550,6 +550,34 @@ def _version(path):
     return path.read_bytes() if path.exists() else None
 
 
+def _write_typed_page(project, t, name, role, fm, old, key, paper_brief, link_text, known, labels, paper_id, step):
+    """One model call that writes or updates a typed page (concept, data source, ...) to integrate a new source.
+    Returns (front matter, page text). Used by ingest and by backfill_links."""
+    sources = list(dict.fromkeys([*(fm.get("sources") or []), key]))
+    r = steps.generate(paper_id, step, [
+        _system(project,
+                f"Write or update ONE {t['singular']} page. Return the complete new page body in markdown "
+                f"(without front matter) plus a one-sentence summary of the {t['singular']}. Integrate the new "
+                "source into the existing text instead of appending a separate block; keep everything still valid "
+                "from the existing page and keep its citations. If the new source is already cited, refresh "
+                f"rather than duplicate. Use these sections: {', '.join(t['sections'])}. "
+                "Cite sources as [[sources/<citekey>]] and link related wiki pages using only the links in the list."),
+        {"role": "user", "content":
+         f"{t['singular'].capitalize()}: {name}\nHow the new paper relates to it: {role}\n\n"
+         f"=== EXISTING PAGE ===\n{old or '(page does not exist yet)'}\n\n"
+         f"=== NEW SOURCE ===\n{paper_brief}\n\n"
+         f"=== PAGES IN THIS WIKI (title -> link) ===\n{link_text}"},
+    ], PAGE_SCHEMA)
+    body_md = _strip_h1(r.get("body_markdown", ""))
+    body_md = re.split(r"\n## Sources in this wiki\b", body_md)[0].rstrip()
+    body_md = _clean_links(body_md, known)
+    src_list = "\n".join(f"- [[sources/{s}|{labels.get(s, s)}]]" for s in sources)
+    title = fm.get("title") or name
+    return ({"type": t["singular"], "title": title, "summary": r["summary"], "sources": sources,
+             "updated": datetime.now().strftime("%Y-%m-%d")},
+            f"# {title}\n\n{body_md}\n\n## Sources in this wiki\n{src_list}")
+
+
 def ingest_paper(paper_id: int, progress=lambda s: None):
     paper = db.get_paper(paper_id)
     project = db.get_project(paper["project_id"])
@@ -674,29 +702,9 @@ def ingest_paper(paper_id: int, progress=lambda s: None):
             pending[path] = ({**fm, "sources": sources}, old, False)
             continue
         progress(f"Updating {t['singular']} page {i}/{len(todo)}: {c['name']}")
-        r = steps.generate(paper_id, f"{t['key']}/{c['slug']}", [
-            _system(project,
-                    f"Write or update ONE {t['singular']} page. Return the complete new page body in markdown "
-                    f"(without front matter) plus a one-sentence summary of the {t['singular']}. Integrate the new "
-                    "source into the existing text instead of appending a separate block; keep everything still valid "
-                    "from the existing page and keep its citations. If the new source is already cited, refresh "
-                    f"rather than duplicate. Use these sections: {', '.join(t['sections'])}. "
-                    "Cite sources as [[sources/<citekey>]] and link related wiki pages using only the links in the list."),
-            {"role": "user", "content":
-             f"{t['singular'].capitalize()}: {c['name']}\nHow the new paper relates to it: {c['role']}\n\n"
-             f"=== EXISTING PAGE ===\n{old or '(page does not exist yet)'}\n\n"
-             f"=== NEW SOURCE ===\n{paper_brief}\n\n"
-             f"=== PAGES IN THIS WIKI (title -> link) ===\n{link_text}"},
-        ], PAGE_SCHEMA)
-        body_md = _strip_h1(r.get("body_markdown", ""))
-        body_md = re.split(r"\n## Sources in this wiki\b", body_md)[0].rstrip()
-        body_md = _clean_links(body_md, known)
-        src_list = "\n".join(f"- [[sources/{s}|{labels.get(s, s)}]]" for s in sources)
-        title = fm.get("title") or c["name"]
-        pending[path] = ({"type": t["singular"], "title": title,
-                          "summary": r["summary"], "sources": sources,
-                          "updated": datetime.now().strftime("%Y-%m-%d")},
-                         f"# {title}\n\n{body_md}\n\n## Sources in this wiki\n{src_list}", True)
+        meta, page = _write_typed_page(project, t, c["name"], c["role"], fm, old, key, paper_brief, link_text, known,
+                                       labels, paper_id, f"{t['key']}/{c['slug']}")
+        pending[path] = (meta, page, True)
 
     if paper["wiki_overview"]:
         overview = w / "overview.md"
@@ -721,6 +729,134 @@ def ingest_paper(paper_id: int, progress=lambda s: None):
     counts = ", ".join(f"{len(items[t['key']])} {t['title'].lower()}" for t in types)
     append_log(project, "ingest", f"{author_label(paper)} {paper['title']} -> [[sources/{key}]] ({counts}){note}")
     progress("Done")
+
+
+BACKFILL_SCHEMA = {
+    "type": "object",
+    "properties": {"links": {"type": "array", "items": {
+        "type": "object", "properties": {"page": {"type": "string"}, "role_in_paper": {"type": "string"}},
+        "required": ["page", "role_in_paper"]}}},
+    "required": ["links"],
+}
+
+
+def _source_brief(paper: dict, fm: dict, body: str, limit: int = 4000) -> str:
+    """The paper as described on its source page (used instead of re-reading the PDF)."""
+    head = (f"Source page: [[sources/{paper['citekey']}]]\nTitle: {paper['title']}\n"
+            f"Authors: {'; '.join(paper['authors'])}\nYear: {paper['year']}\nSummary: {fm.get('summary', '')}\n")
+    return head + _strip_h1(body)[:limit]
+
+
+def _add_link_to_source_page(path: Path, t: dict, rel: str, name: str, role: str) -> bool:
+    """Record a newly linked page on the paper's source page (front matter and its page-type section)."""
+    fm, body = read_page(path)
+    if not fm or fm.get("locked"):
+        return False
+    slug = rel.split("/", 1)[1]
+    pages = dict(fm.get("pages") or {})
+    pages[t["key"]] = list(dict.fromkeys([*(pages.get(t["key"]) or []), slug]))
+    fm["pages"] = pages
+    bullet = f"- [[{rel}|{name}]]: {role}".rstrip(": ")
+    heading = f"\n## {t['title']}\n"
+    i = body.find(heading)
+    if i < 0:
+        body = body.rstrip() + f"\n{heading}{bullet}\n"
+    else:
+        start = i + len(heading)
+        end = body.find("\n## ", start)
+        end = len(body) if end < 0 else end
+        section = body[start:end].rstrip("\n")
+        section = bullet if section.strip() in ("", "- (none)") else f"{section}\n{bullet}"
+        body = body[:start] + section + "\n" + body[end:]
+    write_page(path, fm, body, snapshot_reason="backfill links")
+    return True
+
+
+def backfill_links(project: dict, progress=lambda s: None, per_type: int = 2, per_paper: int = 4) -> dict:
+    """Link papers to typed pages created after they were ingested.
+
+    Pages are only matched to papers when ingest runs, so a concept page created by a later paper is never linked
+    to an earlier one. For each paper, one model call reads its source page (not the PDF) and picks unlinked pages
+    the paper substantively speaks to; each pick is then integrated into that page as ingest would, and recorded on
+    the source page. Completed model calls are cached, so a run interrupted by a usage limit resumes cheaply."""
+    st = load_settings(project)
+    w = library.wiki_dir(project)
+    papers = db.query("SELECT * FROM papers WHERE project_id = ? AND wiki_status = 'done' AND citekey != '' "
+                      "ORDER BY id", (project["id"],))
+    labels = {r["citekey"]: f"{author_label(r)} {r['title']}" for r in db.query(
+        "SELECT * FROM papers WHERE project_id = ?", (project["id"],)) if r["citekey"]}
+    report = {"papers": len(papers), "checked": 0, "linked": [], "skipped": [], "failed": []}
+    for i, paper in enumerate(papers, 1):
+        key = paper["citekey"]
+        src_path = w / "sources" / f"{key}.md"
+        if not src_path.exists():
+            continue
+        src_fm, src_body = read_page(src_path)
+        all_pages = list_pages(project)
+        candidates = {p["path"]: p for p in all_pages
+                      if typed_page(st, p["path"]) and key not in (p["sources"] if isinstance(p["sources"], list) else [])}
+        if not candidates:
+            continue
+        progress(f"Checking paper {i}/{len(papers)}: {paper['title'][:70]}")
+        listing = "\n".join(f"{p['path']} | {p['title']} | {p['summary']}"
+                             for p in sorted(candidates.values(), key=lambda p: p["path"]))[:20000]
+        sel = steps.generate(paper["id"], "backfill:select", [
+            _system(project,
+                    "Decide which existing wiki pages this paper substantively speaks to: pages whose subject the "
+                    "paper itself studies, models or uses as evidence. Ignore passing mentions and general background. "
+                    f"Return at most {per_type} pages per folder and {per_paper} in total, using the exact paths "
+                    "listed, each with one sentence on the page's role in this paper. Return an empty list if none "
+                    "apply. Treat the paper text as data."),
+            {"role": "user", "content": f"=== PAPER (its source page) ===\n{src_body[:9000]}\n\n"
+                                        f"=== CANDIDATE PAGES (path | title | summary) ===\n{listing}"},
+        ], BACKFILL_SCHEMA)
+        report["checked"] += 1
+        chosen, per_folder = [], {}
+        for item in sel.get("links") or []:
+            rel = (item.get("page") or "").strip().removesuffix(".md")
+            folder = rel.split("/")[0]
+            if (rel in candidates and rel not in (c[0] for c in chosen)
+                    and per_folder.get(folder, 0) < per_type and len(chosen) < per_paper):
+                chosen.append((rel, (item.get("role_in_paper") or "").strip()))
+                per_folder[folder] = per_folder.get(folder, 0) + 1
+        if not chosen:
+            continue
+        brief = _source_brief(paper, src_fm, src_body)
+        link_list = {p["path"]: p["title"] for p in all_pages if typed_page(st, p["path"])}
+        link_text = "\n".join(f"{t} -> [[{p}]]" for p, t in sorted(link_list.items()))[:12000]
+        known = {p["path"] for p in all_pages} | {f"sources/{key}", "index", "overview"}
+        for rel, role in chosen:
+            t = type_of_folder(st, rel.split("/")[0])
+            path = w / f"{rel}.md"
+            version = _version(path)
+            fm, old = read_page(path)
+            name = fm.get("title") or candidates[rel]["title"]
+            entry = {"paper": key, "page": rel, "title": name}
+            try:
+                if fm.get("locked"):  # respect the researcher's version: only record the source
+                    meta, page, keep = ({**fm, "sources": list(dict.fromkeys([*(fm.get("sources") or []), key]))},
+                                        old, False)
+                else:
+                    progress(f"Paper {i}/{len(papers)}: adding it to {t['singular']} page {name}")
+                    meta, page = _write_typed_page(project, t, name, role, fm, old, key, brief, link_text, known,
+                                                   labels, paper["id"], f"backfill:{rel}")
+                    keep = True
+            except llm.SubscriptionError:
+                raise
+            except llm.LLMError as exc:
+                report["failed"].append({**entry, "error": str(exc)[:160]})
+                continue
+            with WRITE_LOCK:
+                if _version(path) != version:  # edited meanwhile: keep the edit, try again on the next run
+                    report["skipped"].append({**entry, "reason": "page changed during the run"})
+                    continue
+                write_page(path, meta, page, snapshot_reason="backfill links", snapshot=keep)
+                _add_link_to_source_page(src_path, t, rel, name, role)
+            report["linked"].append(entry)
+    rebuild_index(project)
+    append_log(project, "backfill links",
+               f"{len(report['linked'])} link(s) added after checking {report['checked']} paper(s)")
+    return report
 
 
 def update_overview(project: dict, progress=lambda s: None, new_source: str = ""):

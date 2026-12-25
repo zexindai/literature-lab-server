@@ -216,8 +216,10 @@
         <button class="btn primary" id="lint-btn">Run health check</button>
         <button class="btn" id="lint-quick">Quick check (no model)</button>
         <button class="btn" id="overview-btn">Rewrite overview</button>
+        <button class="btn" id="backfill-btn" title="Pages are matched to a paper only when it is added, so earlier papers miss pages created later">Link earlier papers</button>
       </div>
       <p class="muted small">Finds contradictions between pages, weak claims, missing concepts and links, orphan pages and papers not yet in the wiki. Every finding comes with buttons to fix it.</p>
+      <div id="backfill-status" class="small" hidden></div>
       <article id="lint-report" class="prose"></article>
     </div>
   </section>

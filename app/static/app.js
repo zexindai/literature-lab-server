@@ -53,6 +53,7 @@ async function selectProject(id) {
   $("#ask-assisted").checked = $("#ask-notes").checked = $("#ask-web").checked = false;
   $("#passage-search-input").value = ""; $("#passage-search-results").hidden = true; $("#passage-search-results").innerHTML = ""; $("#passage-search-clear").hidden = true;
   $("#chat-log").innerHTML = ""; $("#lint-report").innerHTML = ""; clearInterval(lintTimer); lintTimer = null; lintJob = null;
+  clearInterval(backfillTimer); backfillTimer = null; $("#backfill-status").hidden = true;
   await loadPapers();
   showTab(currentTab);
 }
@@ -111,7 +112,7 @@ function showTab(name) {
   if (name === "wiki") loadWiki();
   if (name === "ask") loadChats();
   if (name === "desk") { loadNotes(); loadPodcasts(); renderOutputButtons(); renderSources(); }
-  if (name === "lint") loadLint();
+  if (name === "lint") { loadLint(); refreshBackfill(); }
   $("#scope-bar").hidden = !["ask", "desk"].includes(name);
 }
 
@@ -1279,6 +1280,50 @@ async function runLint(useLlm) {
     ["#lint-btn", "#lint-quick"].forEach((s) => ($(s).disabled = false));
   }
 }
+// ---------------------------------------------------------------- link earlier papers to newer pages
+let backfillTimer = null;
+function renderBackfill(j) {
+  const el = $("#backfill-status"), active = ["queued", "running"].includes(j.stage);
+  $("#backfill-btn").disabled = active;
+  el.hidden = j.stage === "none";
+  if (j.stage === "queued") el.innerHTML = `<span class="spin">◌</span> Linking earlier papers: waiting for the wiki queue…`;
+  else if (j.stage === "running") el.innerHTML = `<span class="spin">◌</span> Linking earlier papers: ${esc(j.step || "starting…")}`;
+  else if (j.stage === "done") {
+    const r = j.report || {}, linked = r.linked || [];
+    const byPaper = {};
+    linked.forEach((x) => (byPaper[x.paper] = byPaper[x.paper] || []).push(x));
+    const rows = Object.entries(byPaper).map(([paper, xs]) => `<li><a href="#" class="wikilink" data-page="sources/${esc(paper)}">${esc(paper)}</a> → ${
+      xs.map((x) => `<a href="#" class="wikilink" data-page="${esc(x.page)}">${esc(x.title)}</a>`).join(", ")}</li>`).join("");
+    const extra = [r.skipped?.length ? `${r.skipped.length} skipped (page changed meanwhile)` : "",
+                   r.failed?.length ? `${r.failed.length} failed` : ""].filter(Boolean).join(", ");
+    el.innerHTML = `<p>Checked ${r.checked || 0} paper(s): added ${linked.length} link(s)${extra ? `; ${esc(extra)}` : ""}.</p>${rows ? `<ul>${rows}</ul>` : ""}`;
+    bindWikilinks(el);
+  } else if (j.stage === "paused" || j.stage === "failed") {
+    el.innerHTML = `<p class="error">${j.stage === "paused" ? "Paused" : "Stopped"}: ${esc(j.error || "")} Run it again to continue; finished steps are reused.</p>`;
+  }
+}
+async function refreshBackfill() {
+  if (!currentProject) return;
+  try {
+    const j = await api(`/api/projects/${currentProject.id}/backfill-links`);
+    renderBackfill(j);
+    const active = ["queued", "running"].includes(j.stage);
+    if (active && !backfillTimer) backfillTimer = setInterval(refreshBackfill, 4000);
+    if (!active && backfillTimer) { clearInterval(backfillTimer); backfillTimer = null; }
+  } catch {}
+}
+$("#backfill-btn").onclick = async () => {
+  const ok = await confirmDialog({
+    title: "Link earlier papers to newer pages",
+    text: "Pages are matched to a paper only when the paper is added, so papers added early miss concept, data source and design pages created later. "
+      + "For each paper in the wiki, the model reads its source page (not the PDF) and picks up to 4 unlinked pages it substantively speaks to; "
+      + "each pick is then written into that page. This uses about one model request per paper plus one per new link, and runs in the background.",
+    ok: "Start linking" });
+  if (!ok) return;
+  try { renderBackfill(await api(`/api/projects/${currentProject.id}/backfill-links`, { method: "POST" })); refreshBackfill(); }
+  catch (e) { toast(e.message, 6000); }
+};
+
 $("#lint-btn").onclick = () => runLint(true);
 $("#lint-quick").onclick = () => runLint(false);
 // ---------------------------------------------------------------- acting on health check findings
@@ -1513,6 +1558,7 @@ async function poll() {
     const parts = [];
     if (s.metadata_queue) parts.push(`${s.metadata_queue} awaiting metadata`);
     if (s.wiki_current) parts.push(`Wiki: ${s.wiki_current.step || "working"} (“${s.wiki_current.title.slice(0, 40)}”)`);
+    if (s.backfill_running) parts.push("linking earlier papers…");
     if (s.wiki_paused) parts.push(`${s.wiki_paused} paused · ${s.auto_resume_minutes ? `auto-resumes ${s.auto_resume_minutes} min after the limit` : "check model & status"}`);
     if (s.wiki_queue > 1) parts.push(`${s.wiki_queue - 1} more queued`);
     if (s.index_queue) parts.push(`Search index: ${s.index_step || "working"}${s.index_queue > 1 ? ` (+${s.index_queue - 1})` : ""}`);

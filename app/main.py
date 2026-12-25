@@ -1033,6 +1033,22 @@ def health_status(pid: int, fid: str, body: HealthIn):
     return health.view(project)
 
 
+@app.post("/api/projects/{pid}/backfill-links")
+def backfill_links(pid: int):
+    project_or_404(pid)
+    if not db.one("SELECT 1 FROM papers WHERE project_id = ? AND wiki_status = 'done'", (pid,)):
+        raise HTTPException(409, "No papers are in the wiki yet.")
+    if not llm.status().get("generation_ready"):
+        raise HTTPException(409, "Check the model and provider connection first.")
+    return {"queued": worker.enqueue_backfill(pid), **worker.backfill_status(pid)}
+
+
+@app.get("/api/projects/{pid}/backfill-links")
+def backfill_links_status(pid: int):
+    project_or_404(pid)
+    return worker.backfill_status(pid)
+
+
 @app.post("/api/projects/{pid}/rebuild-overview")
 def rebuild_overview(pid: int):
     project = project_or_404(pid)

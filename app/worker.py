@@ -20,6 +20,7 @@ state = {
     "index_step": "",
     "vector": None,
     "vector_step": "",
+    "backfill": None,
     "embed": "keyword-only",
 }
 
@@ -296,9 +297,60 @@ def _run_wiki(pid):
         db.execute("DELETE FROM wiki_steps WHERE paper_id=?", (pid,))
 
 
+# Backfill jobs (link earlier papers to newer pages) share the wiki queue, so they never run alongside an ingest
+# that writes the same pages. Job state is kept in memory: a restart simply forgets a finished report.
+BACKFILL: dict[int, dict] = {}
+
+
+def backfill_status(project_id: int) -> dict:
+    job = BACKFILL.get(project_id)
+    return dict(job) if job else {"stage": "none"}
+
+
+def enqueue_backfill(project_id: int) -> bool:
+    with _queue_lock:
+        job = BACKFILL.get(project_id)
+        if job and job["stage"] in ("queued", "running"):
+            return False
+        BACKFILL[project_id] = {"stage": "queued", "step": "", "report": None, "error": "",
+                                "queued_at": time.time(), "finished_at": None}
+        wiki_q.put(("backfill", project_id))
+        return True
+
+
+def _run_backfill(project_id: int):
+    job = BACKFILL[project_id]
+    project = db.get_project(project_id)
+    if project is None:
+        job.update(stage="failed", error="Project not found.")
+        return
+    job["stage"] = "running"
+    state["backfill"] = project_id
+    try:
+        job["report"] = wiki.backfill_links(project, lambda s: job.__setitem__("step", s))
+        job["stage"] = "done"
+    except llm.SubscriptionError as exc:
+        job.update(stage="paused", error=str(exc))
+    except llm.LLMError as exc:
+        job.update(stage="failed", error=str(exc))
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+        job.update(stage="failed", error="Linking failed. Check the server log.")
+    finally:
+        job.update(step="", finished_at=time.time())
+        state["backfill"] = None
+
+
 def _wiki_loop():
     while True:
-        pid = wiki_q.get()
+        item = wiki_q.get()
+        if isinstance(item, tuple) and item[0] == "backfill":
+            try:
+                _run_backfill(item[1])
+            finally:
+                wiki_q.task_done()
+            continue
+        pid = item
         try:
             _run_wiki(pid)
         except Exception as exc:
@@ -385,6 +437,7 @@ def snapshot() -> dict:
         "embed_model": state["embed"],
         "vector_queue": vector_q.unfinished_tasks,
         "auto_resume_minutes": auto_resume_minutes(),
+        "backfill_running": state["backfill"],
         "vector_step": state["vector_step"],
         "wiki_current": (
             {
