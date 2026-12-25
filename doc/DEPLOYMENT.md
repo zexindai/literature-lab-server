@@ -82,6 +82,7 @@ Set `OPENAI_BASE_URL` to any OpenAI-compatible API endpoint (e.g. `llm-bridge` f
 | `OPENAI_BASE_URL` | Required explicit Standard OpenAI API base URL (no default; e.g. `http://<llm-bridge-host>:4000/v1`) |
 | `OPENAI_API_KEY` | Bearer key stored solely in private `.env` (never committed or baked into images) |
 | `OPENAI_MODEL` | Optional default model ID (can also be picked or entered in **Model & status…**) |
+| `LITERATURE_LAB_REASONING_EFFORT` | Default reasoning effort (`low`, `medium`, `high`); empty = endpoint default. Can also be chosen in **Model & status…** |
 | `LITERATURE_LAB_AUTO_RESUME_MINUTES` | Resume wiki jobs paused by a usage or rate limit after this many minutes (minimum 5); empty = resume in **Model & status…** |
 | `OPENAI_EMBEDDING_BASE_URL` | Embedding endpoint (defaults to `OPENAI_BASE_URL`) |
 | `OPENAI_EMBEDDING_API_KEY` | Embedding key (defaults to `OPENAI_API_KEY`; leave empty if the endpoint needs none) |

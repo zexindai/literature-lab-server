@@ -48,6 +48,9 @@ def generate(paper_id, step, messages, schema):
     """Reuse a completed step only for the same provider, model, input and schema."""
     model = selected_model()
     material = [CFG["llm_provider"], model, messages, schema]
+    effort = openai_client.get_reasoning_effort() if CFG["llm_provider"] == "openai" else ""
+    if effort:  # added only when set, so caches made without it stay valid
+        material.append({"reasoning_effort": effort})
     digest = hashlib.sha256(json.dumps(material, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     saved = db.one("SELECT * FROM wiki_steps WHERE paper_id=? AND step=?", (paper_id, step))
     if saved and saved["digest"] == digest and saved["result"] is not None:

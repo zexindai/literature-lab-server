@@ -26,6 +26,8 @@ DEFAULTS = {
     # Optional local embedding model; empty disables embedding probes and uses local keyword search only
     "embed_model": "",
     "auto_pull_embed_model": False,
+    # Reasoning effort sent to the OpenAI-compatible endpoint (e.g. low, medium, high); empty = endpoint default
+    "reasoning_effort": "",
     # Minutes after which wiki jobs paused by a usage or rate limit are resumed automatically; 0 = resume manually
     "auto_resume_minutes": 0,
     # Context window for optional local Ollama mode
@@ -43,6 +45,7 @@ DEFAULTS = {
     "allow_llm_metadata_extract": False,
 }
 
+REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
 _TRUTHY = {"1", "true", "yes", "on"}
 _FALSY = {"0", "false", "no", "off"}
 
@@ -100,6 +103,7 @@ def load() -> dict:
         ("LITERATURE_LAB_LLM_PROVIDER", "llm_provider"),
         ("LITERATURE_LAB_OLLAMA_URL", "ollama_url"),
         ("LITERATURE_LAB_OLLAMA_MODEL", "ollama_model"),
+        ("LITERATURE_LAB_REASONING_EFFORT", "reasoning_effort"),
     ):
         val = _env_value(env_file, env_key)
         if val:
@@ -147,6 +151,11 @@ def load() -> dict:
         env_file, "OPENAI_EMBEDDING_API_KEY", "GCP_LLM_BRIDGE_API_KEY", "OPENAI_API_KEY"
     )
 
+    effort = str(cfg.get("reasoning_effort") or "").strip().lower()
+    if effort and effort not in REASONING_EFFORTS:
+        print(f"[config] Unknown LITERATURE_LAB_REASONING_EFFORT={effort!r}; using the endpoint default")
+        effort = ""
+    cfg["reasoning_effort"] = effort
     if cfg.get("llm_provider") not in ("openai", "ollama"):
         cfg["llm_provider"] = "openai"
     return cfg

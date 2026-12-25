@@ -1634,6 +1634,9 @@ function renderSubscriptionDialog(s) {
 
   card.className = `sub-card ${cls}`;
   $("#sub-status-title").innerHTML = `<b>${esc(title)}</b>`;
+  $("#sub-reasoning-row").hidden = s.provider !== "openai";
+  $("#sub-reasoning-select").disabled = !(s.provider === "openai" && oa.configured);
+  if (s.provider === "openai") $("#sub-reasoning-select").value = oa.reasoning_effort || "default";
   $("#sub-status-detail").textContent = detail;
   $("#sub-resume-btn").hidden = !(s.wiki_paused || (s.provider === "openai" && oa.usage_paused));
   $("#sub-resume-btn").textContent = s.wiki_paused
@@ -1731,6 +1734,16 @@ $("#sub-open-btn").onclick = async () => {
 $("#sub-refresh-models").onclick = async () => {
   await loadSubscriptionModels();
   await poll();
+};
+
+$("#sub-reasoning-select").onchange = async () => {
+  const sel = $("#sub-reasoning-select"), effort = sel.value;
+  sel.disabled = true;
+  try {
+    await api("/api/llm/reasoning", { method: "PUT", body: { effort } });
+    toast(effort === "default" ? "Reasoning effort: endpoint default" : `Reasoning effort: ${effort}`);
+    renderSubscriptionDialog(await api("/api/status"));
+  } catch (e) { toast(e.message); } finally { sel.disabled = false; }
 };
 
 $("#sub-save-model").onclick = async () => {

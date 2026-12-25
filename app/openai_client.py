@@ -19,6 +19,9 @@ USAGE_HELP_URL = "https://help.openai.com/en/articles/20001542-using-your-chatgp
 
 _SETTING_OPENAI_MODEL = "openai_model"
 _SETTING_USAGE_PAUSED = "openai_usage_paused"
+_SETTING_REASONING = "openai_reasoning_effort"
+# Choices offered in the model dialog; "default" sends no reasoning parameter.
+REASONING_CHOICES = ("default", "low", "medium", "high")
 _USAGE_LIMIT_CODE = "subscription_sharing_usage_limit_exceeded"
 
 _MODEL_ID_RE = re.compile(r"^[!-~]{1,128}$")
@@ -114,6 +117,25 @@ def _public_base_url() -> str:
     return urlunsplit((parsed.scheme, netloc, parsed.path.rstrip("/"), "", ""))
 
 
+def get_reasoning_effort() -> str:
+    """The effort chosen in the model dialog, else LITERATURE_LAB_REASONING_EFFORT; "" = endpoint default."""
+    saved = db.get_setting(_SETTING_REASONING).strip()
+    if saved == "default":
+        return ""
+    if saved in REASONING_CHOICES:
+        return saved
+    return CFG.get("reasoning_effort") or ""
+
+
+def select_reasoning_effort(effort: str) -> dict:
+    effort = (effort or "").strip().lower()
+    if effort not in REASONING_CHOICES:
+        raise make_subscription_error("invalid_request", http_status=400, action="fix_request",
+                                      message="Reasoning effort must be default, low, medium or high.")
+    db.set_setting(_SETTING_REASONING, effort)
+    return get_status()
+
+
 def get_selected_model() -> str:
     saved = db.get_setting(_SETTING_OPENAI_MODEL).strip()
     if saved:
@@ -185,6 +207,8 @@ def get_status() -> dict:
         "pause_reason": _USAGE_LIMIT_CODE if usage_paused else None,
         "last_error": last_error,
         "usage_help_url": USAGE_HELP_URL,
+        "reasoning_effort": get_reasoning_effort(),
+        "reasoning_choices": list(REASONING_CHOICES),
     }
     st["guidance"] = _guidance_text(st)
     return st
@@ -551,6 +575,8 @@ def _build_responses_body(
         body["instructions"] = instructions
     if tools:
         body["tools"] = tools
+    if effort := get_reasoning_effort():
+        body["reasoning"] = {"effort": effort}
     return body
 
 
@@ -574,6 +600,8 @@ def _build_chat_completions_body(
         body["stream_options"] = {"include_usage": True}
     if temperature is not None:
         body["temperature"] = temperature
+    if effort := get_reasoning_effort():
+        body["reasoning_effort"] = effort
     return body
 
 

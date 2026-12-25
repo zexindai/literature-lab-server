@@ -82,6 +82,7 @@ sudo nginx -t && sudo systemctl reload nginx
 | `OPENAI_BASE_URL` | 必填：显式指定标准 OpenAI API 基础地址（无默认值；例如 `http://<llm-bridge-host>:4000/v1`） |
 | `OPENAI_API_KEY` | 客户端 Bearer 密钥（仅保存在私有 `.env`，勿写入镜像或版本库） |
 | `OPENAI_MODEL` | 默认模型 ID（可选；也可以在界面 **Model & status…** 中选择并持久化） |
+| `LITERATURE_LAB_REASONING_EFFORT` | 默认思考等级（`low`、`medium`、`high`）；留空则使用接口默认值。也可以在 **Model & status…** 中选择 |
 | `LITERATURE_LAB_AUTO_RESUME_MINUTES` | 因额度或限流暂停的 Wiki 任务在多少分钟后自动恢复（最少 5）；留空则在 **Model & status…** 中手动恢复 |
 | `OPENAI_EMBEDDING_BASE_URL` | 向量接口地址（默认沿用 `OPENAI_BASE_URL`） |
 | `OPENAI_EMBEDDING_API_KEY` | 向量接口密钥（默认沿用 `OPENAI_API_KEY`；接口不需要时留空） |

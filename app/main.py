@@ -142,6 +142,15 @@ def llm_select_model(body: LLMModelIn):
     return _require_openai_provider().select_model(body.model)
 
 
+class ReasoningIn(BaseModel):
+    effort: str
+
+
+@app.put("/api/llm/reasoning")
+def llm_select_reasoning(body: ReasoningIn):
+    return _require_openai_provider().select_reasoning_effort(body.effort)
+
+
 @app.post("/api/llm/resume")
 def llm_resume():
     if CFG.get("llm_provider", "openai") == "openai":
