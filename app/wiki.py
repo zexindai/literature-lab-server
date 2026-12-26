@@ -550,6 +550,21 @@ def _version(path):
     return path.read_bytes() if path.exists() else None
 
 
+# A sources list the model writes itself ("**Sources in this wiki**", "### Sources in this wiki", ...): heading or
+# bold line plus the list items under it. The app appends the canonical "## Sources in this wiki" list.
+_MODEL_SOURCES = re.compile(r"^(?:#{1,6}[ \t]*|\*\*)[^\n]*Sources in this wiki[^\n]*\n(?:[ \t]*\n|[ \t]*[-*] [^\n]*\n)*",
+                            re.M)
+_CANONICAL_SOURCES = "## Sources in this wiki"
+
+
+def _drop_model_sources(body: str, keep_canonical: bool = False) -> str:
+    """Remove sources lists the model wrote; with keep_canonical, keep the app's "## Sources in this wiki" list."""
+    def repl(m):
+        heading = m.group(0).split("\n", 1)[0].strip()
+        return m.group(0) if keep_canonical and heading == _CANONICAL_SOURCES else ""
+    return _MODEL_SOURCES.sub(repl, body if body.endswith("\n") else body + "\n").rstrip() + "\n"
+
+
 def _write_typed_page(project, t, name, role, fm, old, key, paper_brief, link_text, known, labels, paper_id, step):
     """One model call that writes or updates a typed page (concept, data source, ...) to integrate a new source.
     Returns (front matter, page text). Used by ingest and by backfill_links."""
@@ -569,7 +584,8 @@ def _write_typed_page(project, t, name, role, fm, old, key, paper_brief, link_te
          f"=== PAGES IN THIS WIKI (title -> link) ===\n{link_text}"},
     ], PAGE_SCHEMA)
     body_md = _strip_h1(r.get("body_markdown", ""))
-    body_md = re.split(r"\n## Sources in this wiki\b", body_md)[0].rstrip()
+    body_md = re.split(r"\n## Sources in this wiki\b", body_md)[0]
+    body_md = _drop_model_sources(body_md).rstrip()
     body_md = _clean_links(body_md, known)
     src_list = "\n".join(f"- [[sources/{s}|{labels.get(s, s)}]]" for s in sources)
     title = fm.get("title") or name
@@ -1262,6 +1278,7 @@ def revise(project: dict, rel: str, instruction: str) -> dict:
         {"role": "user", "content": f"=== INSTRUCTION ===\n{instruction}\n\n=== CURRENT PAGE ===\n{body}"},
     ], PAGE_SCHEMA, temperature=0.3)
     new_body = _clean_links(r.get("body_markdown", "").strip(), known)
+    new_body = _drop_model_sources(new_body, keep_canonical=True).strip()
     if not new_body.lstrip().startswith("#"):
         title = page_title(fm, body, rel)
         new_body = f"# {title}\n\n{new_body}"

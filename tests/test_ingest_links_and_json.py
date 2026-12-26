@@ -67,3 +67,23 @@ def test_source_page_links_use_the_real_citekey(env, monkeypatch):
     assert f"[[sources/{key}]]" in page
     index = (library.wiki_dir(project) / "index.md").read_text(encoding="utf-8")
     assert "[[sources/inventedkey2026" not in index
+
+
+# ---------------------------------------------------------------- duplicate sources lists
+
+@pytest.mark.parametrize("heading", ["**Sources in this wiki**", "### Sources in this wiki",
+                                     "**本页文献（Sources in this wiki）**", "## Sources in this wiki"])
+def test_model_written_sources_list_is_removed(heading):
+    body = f"# Page\n\nText.\n\n{heading}\n\n- [[sources/a|A]]\n- [[sources/b]] — B\n"
+    assert wiki._drop_model_sources(body) == "# Page\n\nText.\n"
+
+
+def test_canonical_sources_list_is_kept_when_requested():
+    body = ("# Page\n\nText.\n\n**Sources in this wiki**\n\n- [[sources/a|A]]\n\n"
+            "## Sources in this wiki\n- [[sources/a|A]]\n")
+    assert wiki._drop_model_sources(body, keep_canonical=True) == "# Page\n\nText.\n\n## Sources in this wiki\n- [[sources/a|A]]\n"
+
+
+def test_text_after_a_sources_heading_is_kept():
+    body = "Text.\n\n### Sources in this wiki\n- [[sources/a]]\n\n## Related concepts\n- [[concepts/x]]\n"
+    assert wiki._drop_model_sources(body) == "Text.\n\n## Related concepts\n- [[concepts/x]]\n"
